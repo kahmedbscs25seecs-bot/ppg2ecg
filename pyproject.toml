@@ -6,20 +6,21 @@ build-backend = "setuptools.build_meta"
 name = "ppg2ecg"
 version = "0.1.0"
 description = "Wrist PPG to ECG translation with a CycleGAN"
-requires-python = ">=3.11"  # numpy 2.4, pandas 3, scipy 1.17 need 3.11+
-# Pinned to the versions the test suite passed with (neurokit2 exactly: its
-# detectors define our HR numbers).
+requires-python = ">=3.10"
+# neurokit2 is exact: its detectors define our HR numbers. The rest are compatible
+# floors with major-version caps so Kaggle/Colab preinstalled stacks are kept.
+# numpy>=2.0 (not 1.26): neurokit2 0.3.0 itself requires numpy>=2.0.0.
 dependencies = [
     "torch>=2.3",
-    "numpy>=2.4.6,<3",
-    "scipy>=1.17.1,<2",
+    "numpy>=2.0,<3",
+    "scipy>=1.11,<2",
     "neurokit2==0.3.0",
-    "wfdb>=5.0.0,<6",
-    "h5py>=3.16.0,<4",
-    "pandas>=3.1.1,<4",
-    "numba>=0.68.1,<1",
-    "matplotlib>=3.11.2,<4",
-    "pyyaml>=6.0.4,<7",
+    "wfdb>=4.1,<6",
+    "h5py>=3.9,<4",
+    "pandas>=2.0,<4",
+    "numba>=0.59,<1",
+    "matplotlib>=3.7,<4",
+    "pyyaml>=6,<7",
 ]
 
 [project.optional-dependencies]
