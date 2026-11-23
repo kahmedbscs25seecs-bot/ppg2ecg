@@ -50,7 +50,7 @@ def predict(G_E: nn.Module, ws: WindowSet, batch_size: int = 256, device: str = 
                 out.append(y.float().squeeze(1).cpu().numpy())
     finally:
         G_E.train(was_training)
-    return np.concatenate(out).astype(np.float32)
+    return np.concatenate(out)
 
 
 # ---------------------------------------------------------------------- segments
@@ -86,9 +86,13 @@ def stitch_segments(
     (record_idx, start_s) order, which is the time order `metrics.hr_mae` needs.
     """
     idx = _segment_windows(ws, seconds)
-    segs = [np.concatenate([signals[i] for i in s]) for s in idx]
     first = np.array([s[0] for s in idx], dtype=int)
-    return segs, ws.subject[first], first
+    return _stitch(signals, idx), ws.subject[first], first
+
+
+def _stitch(signals: np.ndarray, idx: list[np.ndarray]) -> list[np.ndarray]:
+    """One flat segment per window-index array."""
+    return [np.concatenate([signals[i] for i in s]) for s in idx]
 
 
 # ---------------------------------------------------------------------- motion
@@ -199,14 +203,15 @@ def evaluate(ws: WindowSet, gen_ecg: np.ndarray, low_motion_threshold: float | N
         notes.append("no motion threshold given: low-motion table is empty")
 
     for s in WINDOW_SECONDS:
-        # identical segments for all three signals
-        gen_segs, subject, first = stitch_segments(ws, gen_ecg, s)
-        hr = {
-            "gen_ecg": hr_series(gen_segs, "ecg", FS),
-            "ppg": hr_series(stitch_segments(ws, ws.ppg, s)[0], "ppg", FS),
-        }
-        ref = hr_series(stitch_segments(ws, ws.ecg, s)[0], "ecg", FS)
+        # one segment index per length: all three signals are sliced from it
         idx = _segment_windows(ws, s)
+        first = np.array([i[0] for i in idx], dtype=int)
+        subject = ws.subject[first]
+        hr = {
+            "gen_ecg": hr_series(_stitch(gen_ecg, idx), "ecg", FS),
+            "ppg": hr_series(_stitch(ws.ppg, idx), "ppg", FS),
+        }
+        ref = hr_series(_stitch(ws.ecg, idx), "ecg", FS)
         everything = np.ones(len(idx), dtype=bool)
 
         rows = _hr_rows({"window_s": s}, hr, ref, subject, everything)

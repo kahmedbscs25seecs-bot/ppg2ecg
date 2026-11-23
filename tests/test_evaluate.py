@@ -172,11 +172,47 @@ def test_plots_write_pngs_without_warnings(tmp_path):
     assert all(p.exists() and p.stat().st_size > 0 for p in paths)
 
 
-def test_evaluate_script_end_to_end(tmp_path, monkeypatch):
+def test_ppg_hr_uses_same_segments_as_reference():
+    # every record has its own constant HR and the window order is shuffled: if PPG segments
+    # were not the reference's segments, PPG HR would come from another record's HR
+    ws = _wrist_ws()
+    ws = ws.select(np.random.default_rng(1).permutation(len(ws.ppg)))
+    res = evaluate(ws, gen_ecg=ws.ecg.copy(), low_motion_threshold=None)
+    ppg = res.hr[res.hr["method"] == "ppg"]
+    assert (ppg["n"] > 0).all()
+    assert (ppg["mae"] < 1.0).all()
+
+
+def test_hr_bars_skip_nan(tmp_path, monkeypatch):
+    import pandas as pd
+    hr = pd.DataFrame({"window_s": [4, 4, 8, 8], "method": ["gen_ecg", "ppg"] * 2,
+                       "mae": [3.0, 5.0, np.nan, 4.0], "failure_rate": 0.0, "n": 10})
+    seen = {}
+    orig = plots._save
+
+    def spy(fig, path):
+        ax = fig.axes[0]
+        seen["heights"] = sorted(p.get_height() for p in ax.patches)
+        seen["texts"] = [t.get_text() for t in ax.texts]
+        return orig(fig, path)
+
+    monkeypatch.setattr(plots, "_save", spy)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        path = plots.plot_hr_bars(hr, tmp_path / "hr_bars.png")
+    assert path.exists()
+    assert seen["heights"] == [3.0, 4.0, 5.0]  # no 0-height bar for the NaN
+    assert seen["texts"] == ["n/a"]
+
+
+@pytest.fixture
+def script_env(tmp_path, monkeypatch):
     wdir = tmp_path / "w"
     _wrist_ws().save(wdir / "dalia_test.npz")
     _record("dalia_S9", "dalia", 0, 4, 70, motion=[0.3] * 4, activity=["sitting"] * 4).save(
         wdir / "dalia_train.npz")
+    _record("dalia_S8", "dalia", 0, 4, 70, motion=[0.3] * 4, activity=["sitting"] * 4).save(
+        wdir / "dalia_val.npz")
     cfg = ExperimentConfig(name="t", train_sets=["dalia_train"], val_sets=["dalia_val"],
                            width_mult=0.125, use_freq_disc=False, amp=False)
     torch.manual_seed(0)
@@ -184,13 +220,50 @@ def test_evaluate_script_end_to_end(tmp_path, monkeypatch):
     ckpt = tmp_path / "best.pt"
     torch.save({**{n: m.state_dict() for n, m in tr._nets().items()}, "config": cfg.to_dict()}, ckpt)
     out = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv", [
-        "evaluate.py", str(ckpt), "--sets", "dalia_test", "--windows", str(wdir), "--out", str(out),
-        "--motion-from", "dalia_train", "--device", "cpu",
-    ])
-    evaluate_script.main()
+
+    def run(*extra, sets="dalia_test", ckpt_path=ckpt):
+        monkeypatch.setattr(sys, "argv", [
+            "evaluate.py", str(ckpt_path), "--sets", sets, "--windows", str(wdir),
+            "--out", str(out), "--device", "cpu", *extra,
+        ])
+        evaluate_script.main()
+
+    return run, out, ckpt, cfg
+
+
+def test_evaluate_script_end_to_end(script_env):
+    run, out, _, _ = script_env
+    run("--motion-from", "dalia_train")
     summary = json.loads((out / "summary.json").read_text())
     assert set(summary["verdict"]) == {"4", "8", "16"}
     assert summary["low_motion_threshold"] == pytest.approx(0.3)
     for name in ("hr.csv", "waveform.csv", "hr_bars.png", "spectrogram.png", "overlay_dalia.png"):
         assert (out / name).exists()
+
+
+def test_script_missing_test_set_raises(script_env):
+    run, out, _, _ = script_env
+    with pytest.raises(FileNotFoundError, match="wesad_test"):
+        run(sets="dalia_test,wesad_test")
+    assert not out.exists()
+
+
+def test_script_missing_motion_set_raises(script_env):
+    run, _, _, _ = script_env
+    with pytest.raises(FileNotFoundError, match="wesad_train"):
+        run("--motion-from", "wesad_train")
+
+
+def test_script_motion_from_must_be_train(script_env):
+    run, _, _, _ = script_env
+    with pytest.raises(ValueError, match="_train"):
+        run("--motion-from", "dalia_val")
+
+
+def test_script_checkpoint_without_generator_raises(script_env, tmp_path):
+    run, out, _, cfg = script_env
+    bad = tmp_path / "no_ge.pt"
+    torch.save({"G_P": AttentionUNet1d(0.125).state_dict(), "config": cfg.to_dict()}, bad)
+    with pytest.raises(KeyError, match="G_E"):
+        run(ckpt_path=bad)
+    assert not out.exists()

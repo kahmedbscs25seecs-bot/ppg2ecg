@@ -91,7 +91,12 @@ def plot_hr_bars(hr: pd.DataFrame, path: str | Path) -> Path:
         (("gen_ecg", "generated ECG", GEN_COLOR), ("ppg", "wrist PPG", PPG_COLOR))
     ):
         mae = hr[hr["method"] == method].set_index("window_s").reindex(lengths)["mae"].to_numpy(float)
-        ax.bar(x + (k - 0.5) * (width + 0.02), np.nan_to_num(mae), width, color=color, label=label)
+        pos = x + (k - 0.5) * (width + 0.02)
+        ok = np.isfinite(mae)
+        ax.bar(pos[ok], mae[ok], width, color=color, label=label)
+        for p in pos[~ok]:  # no estimate: never draw a misleading 0 bar
+            ax.annotate("n/a", (p, 0), xytext=(0, 3), textcoords="offset points",
+                        ha="center", va="bottom", fontsize=8, color="#5f5e5a")
     ax.set_xticks(x, [f"{s} s" for s in lengths])
     ax.set_xlabel("window length")
     ax.set_ylabel("HR MAE (bpm)")

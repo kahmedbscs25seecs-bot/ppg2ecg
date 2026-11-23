@@ -22,10 +22,27 @@ from ppg2ecg.metrics import rmse
 from ppg2ecg.trainer import CycleGANTrainer, _load_ckpt, load_sets
 
 
-def config_from_checkpoint(path: Path) -> ExperimentConfig:
-    raw = dict(_load_ckpt(path)["config"])
+def config_from_checkpoint(state: dict) -> ExperimentConfig:
+    raw = dict(state["config"])
     raw["loss"] = LossWeights(**raw["loss"])
     return ExperimentConfig(**raw)
+
+
+def require_sets(names: list[str], windows_dir: Path) -> None:
+    """Every named set must exist: a missing one would silently change the verdict."""
+    missing = [n for n in names if not (Path(windows_dir) / f"{n}.npz").exists()]
+    if missing:
+        raise FileNotFoundError(f"window sets {missing} not found in {windows_dir}")
+
+
+def build_generator(ckpt: Path, device: str):
+    """G_E (PPG->ECG) from a checkpoint, loaded strictly; raises if it holds no G_E."""
+    state = _load_ckpt(ckpt)
+    if "G_E" not in state:
+        raise KeyError(f"{ckpt} holds no 'G_E' weights; not a PPG->ECG checkpoint")
+    trainer = CycleGANTrainer.from_config(config_from_checkpoint(state), device)
+    trainer.G_E.load_state_dict(state["G_E"], strict=True)
+    return trainer.G_E
 
 
 def main() -> None:
@@ -40,25 +57,27 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=256)
     args = ap.parse_args()
 
-    cfg = config_from_checkpoint(args.ckpt)
-    trainer = CycleGANTrainer.from_config(cfg, args.device)
-    trainer.load_weights(args.ckpt)
+    sets = [s.strip() for s in args.sets.split(",") if s.strip()]
+    motion_sets = [s.strip() for s in (args.motion_from or "").split(",") if s.strip()]
+    not_train = [s for s in motion_sets if not s.endswith("_train")]
+    if not_train:
+        raise ValueError(f"--motion-from must name training sets (*_train), got {not_train}")
+    require_sets(sets + motion_sets, args.windows)
+    G_E = build_generator(args.ckpt, args.device)
 
-    ws = load_sets([s.strip() for s in args.sets.split(",") if s.strip()], args.windows)
+    ws = load_sets(sets, args.windows)
     if len(ws.ppg) == 0:
-        raise FileNotFoundError(f"no windows for {args.sets} in {args.windows}")
+        raise ValueError(f"window sets {sets} in {args.windows} are empty")
 
     threshold = None
-    if args.motion_from:
-        if args.motion_from.endswith("_test"):
-            raise ValueError("--motion-from must be a training set, never a test set")
-        train_ws = load_sets([args.motion_from], args.windows)
+    if motion_sets:
+        train_ws = load_sets(motion_sets, args.windows)
         threshold = choose_motion_threshold(train_ws, forbid_subjects=set(ws.subject))
         print(f"low-motion threshold from {args.motion_from}: {threshold:.4f}", flush=True)
     else:
         print("no --motion-from: low-motion table skipped", flush=True)
 
-    gen = predict(trainer.G_E, ws, args.batch_size, args.device)
+    gen = predict(G_E, ws, args.batch_size, args.device)
     res = evaluate(ws, gen, threshold)
     res.to_dir(args.out)
 
