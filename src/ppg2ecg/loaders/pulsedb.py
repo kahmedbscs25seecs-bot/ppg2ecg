@@ -25,19 +25,22 @@ FS = 125.0
 AGE_GROUP_EDGES = (40.0, 65.0)  # groups: <40, 40-65, 65+
 
 
-def _decode_subjects(f: h5py.File, ds: h5py.Dataset) -> list[str]:
+def _decode_subjects(ds: h5py.Dataset) -> list[str]:
     """Per-segment subject IDs as str.
 
-    Handles plain byte/str arrays, arrays of HDF5 object references to MATLAB
-    char data (uint16 code units), and MATLAB char matrices stored [len, N].
+    Supported: 1-D byte/str arrays, 1-D numeric arrays, and 2-D arrays with one
+    singleton dimension (squeezed). Anything else is rejected until the real
+    layout has been verified.
     """
     raw = ds[()]
-    if raw.dtype == object and h5py.check_ref_dtype(ds.dtype) is not None:
-        return ["".join(chr(c) for c in np.asarray(f[ref][()]).reshape(-1)) for ref in raw.reshape(-1)]
-    if raw.dtype.kind in "iuf" and raw.ndim == 2:  # char matrix, one column per segment
-        mat = raw if raw.shape[0] <= raw.shape[1] else raw.T
-        return ["".join(chr(int(c)) for c in col) for col in mat.T]
-    return [x.decode() if isinstance(x, bytes) else str(x) for x in raw.reshape(-1)]
+    if raw.ndim == 2 and 1 in raw.shape:
+        raw = raw.reshape(-1)
+    if raw.ndim == 1 and raw.dtype.kind in "SU":
+        return [x.decode() if isinstance(x, bytes) else str(x) for x in raw]
+    if raw.ndim == 1 and raw.dtype.kind in "iuf":
+        return [str(int(v)) for v in raw]
+    raise ValueError(f"unrecognised PulseDB Subject layout <{raw.dtype}, {raw.shape}> "
+                     "- verify per plan Task 5 Step 1")
 
 
 def _is_transposed(shape: tuple[int, ...]) -> bool:
@@ -46,6 +49,17 @@ def _is_transposed(shape: tuple[int, ...]) -> bool:
     if len(shape) == 3 and shape[0] == SEG_LEN and shape[1] == N_CHANNELS:
         return True
     raise ValueError(f"unexpected PulseDB Signals shape {shape}; expected [N,3,{SEG_LEN}]")
+
+
+def _n_segments(shape: tuple[int, ...]) -> int:
+    return shape[2] if _is_transposed(shape) else shape[0]
+
+
+def _open_group(f: h5py.File, path: Path) -> h5py.Group:
+    if GROUP not in f:
+        raise KeyError(f"{path}: no top-level group '{GROUP}' (found {list(f.keys())}) "
+                       "- verify per plan Task 5 Step 1")
+    return f[GROUP]
 
 
 def _age_group(age: float) -> int:
@@ -81,9 +95,13 @@ def load_pulsedb(root: Path | str, max_subjects: int = 800,
     subject_age: dict[str, float] = {}
     for path in files:
         with h5py.File(path, "r") as f:
-            g = f[GROUP]
-            ids = _decode_subjects(f, g[SUBJECT_KEY])
+            g = _open_group(f, path)
+            ids = _decode_subjects(g[SUBJECT_KEY])
             ages = np.asarray(g[AGE_KEY][()], dtype=np.float64).reshape(-1)
+            n_sig = _n_segments(g[SIGNALS_KEY].shape)
+            if not len(ids) == len(ages) == n_sig:
+                raise ValueError(f"{path}: length mismatch: {len(ids)} subject ids, "
+                                 f"{len(ages)} ages, {n_sig} signal segments")
             for i, sid in enumerate(ids):
                 if sid not in segments:
                     subject_age[sid] = float(ages[i])  # first segment decides the age group
@@ -98,13 +116,13 @@ def load_pulsedb(root: Path | str, max_subjects: int = 800,
         for path, i in segments[sid]:
             wanted.setdefault(path, []).append((sid, i))
     records = []
-    for path in files:
+    for path in wanted:
         with h5py.File(path, "r") as f:
-            g = f[GROUP]
+            g = _open_group(f, path)
             sigs = g[SIGNALS_KEY]
             transposed = _is_transposed(sigs.shape)
             ages = np.asarray(g[AGE_KEY][()], dtype=np.float64).reshape(-1)
-            for sid, i in wanted.get(path, []):
+            for sid, i in wanted[path]:
                 seg = sigs[:, :, i].T if transposed else sigs[i]
                 records.append(Record(
                     subject_id=f"pulsedb_{sid}", dataset="pulsedb", domain="hospital",

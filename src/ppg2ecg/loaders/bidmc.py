@@ -33,6 +33,9 @@ def load_bidmc(root: Path | str) -> list[Record]:
     for hea in heas:
         rec = wfdb.rdrecord(str(hea.with_suffix("")))
         names = [_clean(n) for n in rec.sig_name]
+        missing = [n for n in (PPG_NAME, ECG_NAME) if n not in names]
+        if missing:
+            raise ValueError(f"{hea}: channel(s) {missing} not found; channels present: {names}")
         ppg = rec.p_signal[:, names.index(PPG_NAME)]
         ecg = rec.p_signal[:, names.index(ECG_NAME)]
         num = hea.stem[len("bidmc"):]

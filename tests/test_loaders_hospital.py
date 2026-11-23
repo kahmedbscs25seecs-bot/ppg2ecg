@@ -158,3 +158,70 @@ def test_missing_data_raises(loader, tmp_path):
         loader(tmp_path)
     with pytest.raises(FileNotFoundError):
         loader(tmp_path / "does_not_exist")
+
+
+def _write_pulsedb(path, subject, ages, n_sig):
+    with h5py.File(path, "w") as f:
+        g = f.create_group("Subset")
+        g["Signals"] = np.zeros((n_sig, 3, 1250))
+        g["Subject"] = subject
+        g["Age"] = np.asarray(ages, dtype=float)
+
+
+def test_pulsedb_length_mismatch_raises(tmp_path):
+    _write_pulsedb(tmp_path / "a.mat", np.array(["a", "b", "c"], dtype="S4"), [1, 2, 3], 2)
+    with pytest.raises(ValueError, match=r"a\.mat.*3 subject ids, 3 ages, 2 signal"):
+        load_pulsedb(tmp_path)
+
+
+@pytest.mark.parametrize("subject", [
+    np.array([b"p1", b"p1", b"p2"]),
+    np.array([7, 7, 8]),
+    np.array([[7.0], [7.0], [8.0]]),
+    np.array([[b"p1", b"p1", b"p2"]]),
+])
+def test_pulsedb_supported_subject_layouts(tmp_path, subject):
+    _write_pulsedb(tmp_path / "a.mat", subject, [30, 30, 70], 3)
+    recs = load_pulsedb(tmp_path)
+    assert len(recs) == 3
+    assert len({r.subject_id for r in recs}) == 2
+
+
+def test_pulsedb_unrecognised_subject_layout_raises(tmp_path):
+    _write_pulsedb(tmp_path / "a.mat", np.zeros((5, 3), dtype=np.uint16), [1, 2, 3], 3)
+    with pytest.raises(ValueError, match="unrecognised PulseDB Subject layout"):
+        load_pulsedb(tmp_path)
+
+
+def test_pulsedb_missing_group_raises(tmp_path):
+    with h5py.File(tmp_path / "a.mat", "w") as f:
+        f["Other"] = np.zeros(3)
+    with pytest.raises(KeyError, match=r"a\.mat.*Subset"):
+        load_pulsedb(tmp_path)
+
+
+def test_pulsedb_keeps_first_segments_in_file_order(tmp_path):
+    sigs = _fake_pulsedb(tmp_path / "a.mat", [("p1", 30.0, 5)])
+    recs = load_pulsedb(tmp_path, max_segments_per_subject=2)
+    assert len(recs) == 2
+    for i, r in enumerate(recs):
+        assert np.allclose(r.ecg, sigs[i, 0])
+
+
+def test_pulsedb_age_group_boundaries():
+    from ppg2ecg.loaders.pulsedb import _age_group
+    assert [_age_group(a) for a in (39.9, 40.0, 64.9, 65.0)] == [0, 1, 1, 2]
+    assert _age_group(float("nan")) == 1
+
+
+def test_pulsedb_nan_age_loads(tmp_path):
+    _fake_pulsedb(tmp_path / "a.mat", [("p1", float("nan"), 2)])
+    recs = load_pulsedb(tmp_path)
+    assert len(recs) == 2 and np.isnan(recs[0].age)
+
+
+def test_bidmc_missing_channel_raises(tmp_path):
+    wfdb.wrsamp("bidmc01", fs=125, units=["pm", "mV"], sig_name=["RESP", "II"],
+                p_signal=np.zeros((100, 2)), write_dir=str(tmp_path), fmt=["16"] * 2)
+    with pytest.raises(ValueError, match=r"PLETH.*RESP.*II"):
+        load_bidmc(tmp_path)
