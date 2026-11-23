@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 import torch
 
 from ppg2ecg.augment import add_motion_noise
