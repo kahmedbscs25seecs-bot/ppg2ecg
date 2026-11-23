@@ -38,15 +38,32 @@ class ExperimentConfig:
     num_workers: int = 2
     seed: int = 42
 
+    def __post_init__(self) -> None:
+        """Reject configs that would silently waste a GPU run or touch the test split."""
+        if self.epochs <= 0 or self.batch_size <= 0:
+            raise ValueError("epochs and batch_size must be positive")
+        if not 0 <= self.decay_start_epoch <= self.epochs:
+            raise ValueError(f"need 0 <= decay_start_epoch <= epochs, got "
+                             f"{self.decay_start_epoch} / {self.epochs}")
+        test_sets = [s for s in [*self.train_sets, *self.val_sets] if s.endswith("_test")]
+        if test_sets:
+            raise ValueError(f"test sets are never used for training or tuning: {test_sets}")
+        if self.paired and self.loss.paired == 0:
+            raise ValueError("paired: true needs loss.paired > 0, else no paired L1 is trained")
+
     @classmethod
     def from_yaml(cls, path: str | Path) -> "ExperimentConfig":
         with open(path) as f:
             raw = yaml.safe_load(f) or {}
+        if not isinstance(raw, dict):
+            raise ValueError(f"{path}: config must be a mapping")
         known = {f.name for f in fields(cls)}
         unknown = sorted(set(raw) - known)
         if unknown:
             raise ValueError(f"{path}: unknown config keys {unknown}")
-        if isinstance(raw.get("loss"), dict):
+        if "loss" in raw:
+            if not isinstance(raw["loss"], dict):
+                raise ValueError(f"{path}: loss must be a mapping of weights")
             bad = sorted(set(raw["loss"]) - {f.name for f in fields(LossWeights)})
             if bad:
                 raise ValueError(f"{path}: unknown loss keys {bad}")

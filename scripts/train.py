@@ -8,8 +8,10 @@ Use --resume when restarting a session that died: it continues from <ckpt>/last.
 from __future__ import annotations
 
 import argparse
+import random
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from ppg2ecg.config import ExperimentConfig
@@ -28,8 +30,11 @@ def main() -> None:
     cuda = torch.cuda.is_available()
     device = "cuda" if cuda else "cpu"
     print(f"[{cfg.name}] device={device} amp={cfg.amp and cuda}", flush=True)
-    trainer = CycleGANTrainer(cfg.width_mult, cfg.loss, cfg.use_freq_disc, cfg.lr, device,
-                              amp=cfg.amp and cuda)
+    # Seed before building the nets so model init is reproducible (resume restores RNG itself).
+    random.seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    torch.manual_seed(cfg.seed)
+    trainer = CycleGANTrainer.from_config(cfg, device)  # amp is gated on CUDA inside
     best = trainer.fit(cfg, args.windows, args.ckpt, resume=args.resume)
     print(f"[{cfg.name}] best checkpoint: {best}", flush=True)
 

@@ -94,6 +94,7 @@ class CycleGANTrainer:
         amp: bool = False,
     ):
         self.weights = weights
+        self.lr = lr  # initial lr; the optimisers' lr decays during fit
         self.device = torch.device(device)
         self.use_amp = bool(amp) and self.device.type == "cuda"
         self.G_E = AttentionUNet1d(width_mult).to(self.device)  # PPG -> ECG
@@ -218,7 +219,7 @@ class CycleGANTrainer:
         random.setstate(state["rng_python"])
         if state["rng_cuda"] is not None and torch.cuda.is_available():
             torch.cuda.set_rng_state_all(state["rng_cuda"])
-        return {k: state[k] for k in ("epoch", "elapsed_hours", "best_val")}
+        return {k: state[k] for k in ("epoch", "elapsed_hours", "best_val", "config")}
 
     def load_weights(self, path: Path) -> None:
         """Load network weights only (fine-tuning); nets missing on either side are skipped."""
@@ -228,13 +229,27 @@ class CycleGANTrainer:
                 m.load_state_dict(state[n])
 
     # ------------------------------------------------------------------ validation
+    @staticmethod
+    def _time_ordered(ws: WindowSet) -> WindowSet:
+        return ws.select(np.lexsort((ws.start_s, ws.record_idx)))
+
+    @staticmethod
+    def _ref_hr(ws: WindowSet) -> np.ndarray:
+        """HR of the real ECG of `ws` in (record, time) order (constant across epochs)."""
+        return hr_series(list(CycleGANTrainer._time_ordered(ws).ecg), "ecg", FS)
+
     @torch.no_grad()
-    def validate(self, ws: WindowSet, batch_size: int) -> dict:
-        """HR MAE of generated vs real ECG over `ws`, windows sorted into (record, time) order."""
+    def validate(self, ws: WindowSet, batch_size: int, ref_hr: np.ndarray | None = None) -> dict:
+        """HR MAE of generated vs real ECG over `ws`, windows sorted into (record, time) order.
+
+        `ref_hr` (from `_ref_hr(ws)`) may be passed to skip recomputing the real-ECG HR.
+        """
         if len(ws.ppg) == 0:
             return {"mae": float("nan"), "failure_rate": float("nan"), "n": 0}
-        order = np.lexsort((ws.start_s, ws.record_idx))
-        ppg, ecg, subject = ws.ppg[order], ws.ecg[order], ws.subject[order]
+        ws = self._time_ordered(ws)
+        ppg, subject = ws.ppg, ws.subject
+        if ref_hr is None:
+            ref_hr = hr_series(list(ws.ecg), "ecg", FS)
         self.G_E.eval()
         try:
             gen = []
@@ -246,7 +261,7 @@ class CycleGANTrainer:
         finally:
             self.G_E.train()
         gen = np.concatenate(gen)
-        return hr_mae(hr_series(list(gen), "ecg", FS), hr_series(list(ecg), "ecg", FS), subject)
+        return hr_mae(hr_series(list(gen), "ecg", FS), ref_hr, subject)
 
     # ------------------------------------------------------------------ training loop
     def fit(
@@ -267,6 +282,13 @@ class CycleGANTrainer:
         last_p, best_p, log_p = ckpt_dir / "last.pt", ckpt_dir / "best.pt", ckpt_dir / "log.csv"
         if last_p.exists() and not resume:
             raise FileExistsError(f"{last_p} exists; pass resume=True or use a new ckpt dir")
+        mismatched = [name for name, mine, theirs in (
+            ("loss", self.weights, cfg.loss),
+            ("use_freq_disc", self.D_fE is not None, cfg.use_freq_disc),
+            ("lr", self.lr, cfg.lr),
+        ) if mine != theirs]
+        if mismatched:
+            raise ValueError(f"trainer differs from cfg in {mismatched}; build it with from_config")
 
         train_ws = load_sets(cfg.train_sets, windows_dir, cfg.max_subjects_per_set)
         if len(train_ws.ppg) == 0:
@@ -283,6 +305,12 @@ class CycleGANTrainer:
         if resume and last_p.exists():
             meta = self.load(last_p)
             epoch, elapsed0, best_val = meta["epoch"], meta["elapsed_hours"], meta["best_val"]
+            now = cfg.to_dict()
+            changed = sorted(k for k in now.keys() | meta["config"].keys()
+                             if k != "max_hours" and now.get(k) != meta["config"].get(k))
+            if changed:
+                warnings.warn(f"resuming with a config that differs from the checkpoint's in "
+                              f"{changed}", stacklevel=2)
             print(f"[{cfg.name}] resumed from {last_p} after epoch {epoch}", flush=True)
         elif cfg.init_from:
             self.load_weights(Path(cfg.init_from))
@@ -302,6 +330,7 @@ class CycleGANTrainer:
 
         t0 = time.monotonic()
         elapsed, ran = elapsed0, 0
+        ref_hr = None  # real-ECG val HR, computed once on the first epoch of this call
         while epoch < cfg.epochs and elapsed < cfg.max_hours:
             if max_epochs_this_run is not None and ran >= max_epochs_this_run:
                 break
@@ -320,14 +349,16 @@ class CycleGANTrainer:
             epoch += 1
             ran += 1
 
-            val = self.validate(val_ws, cfg.batch_size)
+            if ref_hr is None:
+                ref_hr = self._ref_hr(val_ws)
+            val = self.validate(val_ws, cfg.batch_size, ref_hr)
             improved = math.isfinite(val["mae"]) and val["mae"] < best_val
             if improved:
                 best_val = val["mae"]
             elapsed = elapsed0 + (time.monotonic() - t0) / 3600
+            if improved:  # best first: last.pt never records a best that wasn't saved
+                self.save(best_p, epoch, elapsed, best_val, cfg)
             self.save(last_p, epoch, elapsed, best_val, cfg)
-            if improved:
-                _atomic_copy(last_p, best_p)
             row = {k: sums[k] / max(steps, 1) for k in LOSS_KEYS}
             row.update(epoch=epoch, val_hr_mae=val["mae"], failure_rate=val["failure_rate"],
                        lr=lr, elapsed_hours=elapsed)

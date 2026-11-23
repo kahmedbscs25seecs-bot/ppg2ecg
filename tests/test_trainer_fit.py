@@ -1,4 +1,5 @@
 import csv
+import warnings
 import dataclasses
 from pathlib import Path
 
@@ -129,7 +130,7 @@ def test_finetune_loads_init_weights(wdir, tmp_path):
     _trainer(c).fit(c, wdir, src, resume=False)
     src_state = _load(src / "last.pt")
 
-    c2 = cfg(epochs=1, init_from=str(src / "last.pt"), paired=True)
+    c2 = cfg(epochs=1, init_from=str(src / "last.pt"), paired=True, loss=LossWeights(paired=10))
     torch.manual_seed(123)  # different init than the source run
     t = CycleGANTrainer.from_config(c2)
     with pytest.warns(UserWarning, match="finite"):  # no epoch ran, so no validation yet
@@ -194,3 +195,69 @@ def test_from_yaml_parses_nested_loss_and_rejects_unknown(tmp_path):
     bad.write_text("name: x\ntrain_sets: [a]\nval_sets: [b]\nloss: {gamma: 1}\n")
     with pytest.raises(ValueError, match="gamma"):
         ExperimentConfig.from_yaml(bad)
+
+
+@pytest.mark.parametrize("overrides, match", [
+    ({"paired": "true"}, "paired"),
+    ({"paired": "true", "loss": "{paired: 0}"}, "paired"),
+    ({"val_sets": "[a_val, bidmc_test]"}, "_test"),
+    ({"train_sets": "[bidmc_test]"}, "_test"),
+    ({"epochs": "5", "decay_start_epoch": "6"}, "decay_start_epoch"),
+    ({"decay_start_epoch": "-1"}, "decay_start_epoch"),
+    ({"epochs": "0", "decay_start_epoch": "0"}, "positive"),
+    ({"batch_size": "0"}, "positive"),
+    ({"loss": "3"}, "mapping"),
+])
+def test_from_yaml_rejects_unsafe_values(tmp_path, overrides, match):
+    keys = {"name": "x", "train_sets": "[a_train]", "val_sets": "[a_val]", **overrides}
+    p = tmp_path / "c.yaml"
+    p.write_text("".join(f"{k}: {v}\n" for k, v in keys.items()))
+    with pytest.raises(ValueError, match=match):
+        ExperimentConfig.from_yaml(p)
+
+
+def test_paired_epoch_trains_paired_l1(wdir, tmp_path):
+    c = cfg(epochs=2, paired=True, loss=LossWeights(paired=10))
+    _trainer(c).fit(c, wdir, tmp_path / "c", resume=False, max_epochs_this_run=1)
+    with open(tmp_path / "c" / "log.csv", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 1 and float(rows[0]["paired_l1"]) > 0
+
+
+def test_fit_rejects_trainer_cfg_mismatch(wdir, tmp_path):
+    c = cfg(epochs=1)
+    for t in (CycleGANTrainer(0.125, c.loss, c.use_freq_disc, lr=2e-4),
+              CycleGANTrainer(0.125, LossWeights(lam=1.0), c.use_freq_disc, lr=c.lr),
+              CycleGANTrainer(0.125, c.loss, use_freq_disc=False, lr=c.lr)):
+        with pytest.raises(ValueError, match="from_config"):
+            t.fit(c, wdir, tmp_path / "c", resume=False)
+
+
+def test_resume_warns_on_config_change_except_max_hours(wdir, tmp_path):
+    c = cfg(epochs=2)
+    ck = tmp_path / "c"
+    _trainer(c).fit(c, wdir, ck, resume=False, max_epochs_this_run=1)
+    c_hours = cfg(epochs=2, max_hours=12.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _trainer(c_hours).fit(c_hours, wdir, ck, resume=True, max_epochs_this_run=0)
+    c_seed = cfg(epochs=2, seed=7)
+    with pytest.warns(UserWarning, match="seed"):
+        _trainer(c_seed).fit(c_seed, wdir, ck, resume=True, max_epochs_this_run=0)
+
+
+def test_best_saved_before_last_and_ref_hr_cached(wdir, tmp_path, monkeypatch):
+    calls = []
+    real_hr_series = trainer_mod.hr_series
+    monkeypatch.setattr(trainer_mod, "hr_series", lambda s, *a, **k: calls.append(1) or real_hr_series(s, *a, **k))
+    seq = iter([5.0, 4.0])
+    monkeypatch.setattr(trainer_mod, "hr_mae",
+                        lambda *a, **k: {"mae": next(seq), "failure_rate": 0.0, "n": 1})
+    c = cfg(epochs=2)
+    t = _trainer(c)
+    saved = []
+    real_save = t.save
+    t.save = lambda path, *a, **k: saved.append(Path(path).name) or real_save(path, *a, **k)
+    t.fit(c, wdir, tmp_path / "c", resume=False)
+    assert saved == ["best.pt", "last.pt", "best.pt", "last.pt"]
+    assert len(calls) == 3  # real-ECG HR once + generated HR per epoch
