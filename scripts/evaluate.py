@@ -1,0 +1,78 @@
+"""Evaluate a PPG->ECG checkpoint on test window sets: tables, summary.json and plots.
+
+Usage: python scripts/evaluate.py <ckpt> --sets dalia_test,wesad_test --windows data/windows
+           --out outputs/<exp>/<split> [--motion-from dalia_train] [--device cpu]
+
+The hard bar is `verdict` in summary.json: generated-ECG HR MAE < wrist-PPG HR MAE over
+ALL windows, per window length. Low-motion numbers are secondary (see coverage_pct).
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from ppg2ecg import plots
+from ppg2ecg.config import ExperimentConfig
+from ppg2ecg.evaluate import choose_motion_threshold, evaluate, predict
+from ppg2ecg.losses import LossWeights
+from ppg2ecg.metrics import rmse
+from ppg2ecg.trainer import CycleGANTrainer, _load_ckpt, load_sets
+
+
+def config_from_checkpoint(path: Path) -> ExperimentConfig:
+    raw = dict(_load_ckpt(path)["config"])
+    raw["loss"] = LossWeights(**raw["loss"])
+    return ExperimentConfig(**raw)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("ckpt", type=Path)
+    ap.add_argument("--sets", required=True, help="comma-separated, e.g. dalia_test,wesad_test")
+    ap.add_argument("--windows", type=Path, required=True, help="directory of {dataset}_{split}.npz")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--motion-from", default=None,
+                    help="TRAIN set for the low-motion threshold, e.g. dalia_train")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--batch-size", type=int, default=256)
+    args = ap.parse_args()
+
+    cfg = config_from_checkpoint(args.ckpt)
+    trainer = CycleGANTrainer.from_config(cfg, args.device)
+    trainer.load_weights(args.ckpt)
+
+    ws = load_sets([s.strip() for s in args.sets.split(",") if s.strip()], args.windows)
+    if len(ws.ppg) == 0:
+        raise FileNotFoundError(f"no windows for {args.sets} in {args.windows}")
+
+    threshold = None
+    if args.motion_from:
+        if args.motion_from.endswith("_test"):
+            raise ValueError("--motion-from must be a training set, never a test set")
+        train_ws = load_sets([args.motion_from], args.windows)
+        threshold = choose_motion_threshold(train_ws, forbid_subjects=set(ws.subject))
+        print(f"low-motion threshold from {args.motion_from}: {threshold:.4f}", flush=True)
+    else:
+        print("no --motion-from: low-motion table skipped", flush=True)
+
+    gen = predict(trainer.G_E, ws, args.batch_size, args.device)
+    res = evaluate(ws, gen, threshold)
+    res.to_dir(args.out)
+
+    plots.plot_overlays(ws, gen, args.out)
+    err = np.array([rmse(a, b) for a, b in zip(ws.ecg, gen)])
+    i = int(np.argsort(err, kind="stable")[len(err) // 2])  # median-RMSE window
+    plots.plot_spectrograms(ws.ecg[i], gen[i], args.out / "spectrogram.png")
+    plots.plot_hr_bars(res.hr, args.out / "hr_bars.png")
+
+    print(res.hr.to_string(index=False))
+    for s, ok in res.verdict.items():
+        print(f"hard bar @ {s:>2} s (all windows): {'PASS' if ok else 'FAIL'}")
+    print(f"wrote {args.out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
