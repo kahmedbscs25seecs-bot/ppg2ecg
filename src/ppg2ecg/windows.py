@@ -1,0 +1,194 @@
+"""Turn Records into aligned, normalised 4 s PPG/ECG windows with metadata."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+import numpy as np
+
+from .align import apply_lag, estimate_lag
+from .config import FS, WIN
+from .quality import window_ok
+from .records import Record
+from .signals import bandpass_ecg, bandpass_ppg, minmax_window, resample, segment
+
+MIN_SAMPLES = 800  # bandpass_ecg's filtfilt needs > 771 samples
+QualityReport = dict[str, Counter]
+
+_EMPTY_SPEC = {
+    "ppg": (np.float32, (0, WIN)), "ecg": (np.float32, (0, WIN)),
+    "subject": ("U1", (0,)), "dataset": ("U1", (0,)), "domain": ("U1", (0,)),
+    "start_s": (float, (0,)), "record_idx": (int, (0,)), "age": (float, (0,)),
+    "motion": (float, (0,)), "activity": ("U1", (0,)),
+}
+
+
+@dataclass
+class WindowSet:
+    ppg: np.ndarray  # float32 [N, 512] in [-1, 1]
+    ecg: np.ndarray
+    subject: np.ndarray  # str [N]
+    dataset: np.ndarray
+    domain: np.ndarray
+    start_s: np.ndarray  # window start (s) within the aligned record
+    record_idx: np.ndarray  # int [N]; windows of one record share it
+    age: np.ndarray  # NaN if unknown
+    motion: np.ndarray  # NaN if no ACC
+    activity: np.ndarray  # "unknown" if none
+
+    def save(self, path: str | Path) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, **{f.name: getattr(self, f.name) for f in fields(self)})
+
+    @classmethod
+    def load(cls, path: str | Path) -> "WindowSet":
+        with np.load(path, allow_pickle=False) as z:
+            return cls(**{f.name: z[f.name] for f in fields(cls)})
+
+    def select(self, mask: np.ndarray) -> "WindowSet":
+        return WindowSet(**{f.name: getattr(self, f.name)[mask] for f in fields(self)})
+
+    @classmethod
+    def concat(cls, parts: list["WindowSet"]) -> "WindowSet":
+        kw = {}
+        for name, (dt, shape) in _EMPTY_SPEC.items():
+            arrs = [getattr(p, name) for p in parts if len(p.ppg)]
+            kw[name] = np.concatenate(arrs) if arrs else np.empty(shape, dtype=dt)
+        return cls(**kw)
+
+
+def _fill_nan(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Linearly interpolate NaNs (for filtering only); return (filled, nan_mask)."""
+    x = np.asarray(x, dtype=float)
+    mask = ~np.isfinite(x)
+    if mask.any() and not mask.all():
+        idx = np.arange(len(x))
+        x = x.copy()
+        x[mask] = np.interp(idx[mask], idx[~mask], x[~mask])
+    return x, mask
+
+
+def _resample_mask(mask: np.ndarray, fs_in: float, n_out: int) -> np.ndarray:
+    """Nearest-neighbour resample of a boolean mask onto the 128 Hz grid."""
+    src = np.clip(np.round(np.arange(n_out) * fs_in / FS).astype(int), 0, len(mask) - 1)
+    return mask[src]
+
+
+@dataclass
+class _Prepared:
+    rec: Record
+    idx: int
+    ppg: np.ndarray  # filtered + aligned, not yet normalised
+    ecg: np.ndarray
+    bad: np.ndarray  # bool, originally-NaN samples (aligned grid)
+    lag_k: int  # applied lag in samples
+
+
+def _prepare(rec: Record, idx: int) -> _Prepared | None:
+    """Resample, filter and align one record; None if too short or unusable."""
+    p, pm = _fill_nan(rec.ppg)
+    e, em = _fill_nan(rec.ecg)
+    if pm.all() or em.all():
+        return None
+    p, e = resample(p, rec.fs_ppg), resample(e, rec.fs_ecg)
+    pm = _resample_mask(pm, rec.fs_ppg, len(p))
+    em = _resample_mask(em, rec.fs_ecg, len(e))
+    n = min(len(p), len(e))
+    if n < MIN_SAMPLES:
+        return None
+    p, e, pm, em = p[:n], e[:n], pm[:n], em[:n]
+    p, e = bandpass_ppg(p, FS), bandpass_ecg(e, FS)
+    lag_s = estimate_lag(p, e, FS)
+    k = int(round(lag_s * FS))
+    p, e = apply_lag(p, e, lag_s, FS)
+    pm, em = apply_lag(pm, em, lag_s, FS)
+    if len(p) < WIN:
+        return None
+    return _Prepared(rec, idx, p, e, pm | em, k)
+
+
+def _span_values(arr: np.ndarray, fs: float, t0: float, t1: float) -> np.ndarray:
+    a0 = int(round(t0 * fs))
+    a1 = max(a0 + 1, int(round(t1 * fs)))
+    return arr[a0:min(a1, len(arr))]
+
+
+def _window_meta(rec: Record, k: int, start: int) -> tuple[float, str]:
+    """(motion, activity) over the window span, in aligned-PPG original time."""
+    t0 = (start + k) / FS
+    t1 = t0 + WIN / FS
+    motion = np.nan
+    if rec.acc is not None and rec.fs_acc:
+        seg = _span_values(np.asarray(rec.acc, dtype=float), rec.fs_acc, t0, t1)
+        if len(seg):
+            motion = float(np.std(np.sqrt((seg ** 2).sum(axis=1))))
+    activity = "unknown"
+    if rec.activity is not None and rec.fs_activity:
+        seg = _span_values(np.asarray(rec.activity).astype(str), rec.fs_activity, t0, t1)
+        if len(seg):
+            labels, counts = np.unique(seg, return_counts=True)  # sorted: ties -> first
+            activity = str(labels[np.argmax(counts)])
+    return motion, activity
+
+
+def build_windows(records: list[Record], overlap: float) -> tuple[WindowSet, QualityReport]:
+    report: QualityReport = defaultdict(Counter)
+    prepared: list[_Prepared] = []
+    for i, rec in enumerate(records):
+        prep = _prepare(rec, i)
+        if prep is None:
+            report[rec.dataset]["too_short"] += 1
+        else:
+            prepared.append(prep)
+
+    # Pooled per-subject statistics over originally-finite samples.
+    by_subject: dict[str, list[_Prepared]] = defaultdict(list)
+    for pr in prepared:
+        by_subject[pr.rec.subject_id].append(pr)
+    stats: dict[str, tuple[float, float, float, float]] = {}
+    for sid, prs in by_subject.items():
+        pv = np.concatenate([q.ppg[~q.bad] for q in prs])
+        ev = np.concatenate([q.ecg[~q.bad] for q in prs])
+        pm, ps = (pv.mean(), pv.std()) if len(pv) else (0.0, 1.0)
+        em, es = (ev.mean(), ev.std()) if len(ev) else (0.0, 1.0)
+        stats[sid] = (pm, ps or 1.0, em, es or 1.0)
+
+    parts: list[WindowSet] = []
+    for pr in prepared:
+        rec = pr.rec
+        pm, ps, em, es = stats[rec.subject_id]
+        p = (pr.ppg - pm) / ps
+        e = (pr.ecg - em) / es
+        p[pr.bad] = np.nan
+        e[pr.bad] = np.nan
+        pw, starts = segment(p, WIN, overlap)
+        ew, _ = segment(e, WIN, overlap)
+        rows = {k: [] for k in ("ppg", "ecg", "start_s", "motion", "activity")}
+        for pwin, ewin, s in zip(pw, ew, starts):
+            ok, reason = window_ok(pwin, ewin, FS)
+            report[rec.dataset][reason] += 1
+            if not ok:
+                continue
+            motion, activity = _window_meta(rec, pr.lag_k, int(s))
+            rows["ppg"].append(minmax_window(pwin))
+            rows["ecg"].append(minmax_window(ewin))
+            rows["start_s"].append(s / FS)
+            rows["motion"].append(motion)
+            rows["activity"].append(activity)
+        n = len(rows["start_s"])
+        if n == 0:
+            continue
+        parts.append(WindowSet(
+            ppg=np.asarray(rows["ppg"], dtype=np.float32),
+            ecg=np.asarray(rows["ecg"], dtype=np.float32),
+            subject=np.full(n, rec.subject_id),
+            dataset=np.full(n, rec.dataset),
+            domain=np.full(n, rec.domain),
+            start_s=np.asarray(rows["start_s"], dtype=float),
+            record_idx=np.full(n, pr.idx, dtype=int),
+            age=np.full(n, rec.age, dtype=float),
+            motion=np.asarray(rows["motion"], dtype=float),
+            activity=np.asarray(rows["activity"]),
+        ))
+    return WindowSet.concat(parts), dict(report)
