@@ -145,6 +145,8 @@ class Results:
     verdict: dict[int, bool]  # window length (s) -> gen_ecg mae < ppg mae, all windows
     low_motion_threshold: float | None = None
     notes: list[str] = field(default_factory=list)
+    datasets: dict[str, dict[str, int]] = field(default_factory=dict)  # n_subjects, n_windows
+    quality_filter: dict | None = None  # per evaluated set: kept / dropped-by-reason counts
 
     TABLES = ("waveform", "hr", "hr_per_subject", "by_activity", "by_age_group", "low_motion")
 
@@ -158,6 +160,8 @@ class Results:
             "hr": self.hr.to_dict("records"),
             "low_motion": self.low_motion.to_dict("records"),
             "low_motion_threshold": self.low_motion_threshold,
+            "datasets": self.datasets,
+            "quality_filter": self.quality_filter,
             "notes": self.notes,
         }
         with open(out / "summary.json", "w", encoding="utf-8") as f:
@@ -255,4 +259,7 @@ def evaluate(ws: WindowSet, gen_ecg: np.ndarray, low_motion_threshold: float | N
         verdict=verdict,
         low_motion_threshold=low_motion_threshold,
         notes=notes,
+        datasets={str(ds): {"n_subjects": len(np.unique(ws.subject[ws.dataset == ds])),
+                            "n_windows": int((ws.dataset == ds).sum())}
+                  for ds in np.unique(ws.dataset)},
     )

@@ -239,6 +239,40 @@ def test_evaluate_script_end_to_end(script_env):
     assert summary["low_motion_threshold"] == pytest.approx(0.3)
     for name in ("hr.csv", "waveform.csv", "hr_bars.png", "spectrogram.png", "overlay_dalia.png"):
         assert (out / name).exists()
+    ws = WindowSet.load(out.parent / "w" / "dalia_test.npz")
+    assert summary["datasets"] == {
+        ds: {"n_subjects": len(set(ws.subject[ws.dataset == ds])),
+             "n_windows": int((ws.dataset == ds).sum())} for ds in ("dalia", "wesad")}
+    assert summary["quality_filter"] is None  # no quality_log.csv next to the windows
+
+
+def test_evaluate_counts_subjects_and_windows_per_dataset():
+    ws = WindowSet.concat([_wrist_ws(), _record("wesad_S2", "wesad", 0, 4, 70)])
+    res = evaluate(ws, ws.ecg.copy(), None)
+    want = {ds: {"n_subjects": len(set(ws.subject[ws.dataset == ds])),
+                 "n_windows": int((ws.dataset == ds).sum())} for ds in ("dalia", "wesad")}
+    assert res.datasets == want
+
+
+def test_script_reports_quality_filter_drops(script_env, tmp_path):
+    run, out, _, _ = script_env
+    (tmp_path / "w" / "quality_log.csv").write_text(
+        "dataset,split,reason,count\n"
+        "dalia,test,clipped,3\ndalia,test,nan,2\ndalia,test,ok,40\n"
+        "dalia,train,nan,9\nwesad,test,nan,7\n")
+    run()
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["quality_filter"] == {
+        "dalia_test": {"kept": 40, "dropped": {"clipped": 3, "nan": 2}}}
+
+
+def test_script_empty_test_set_raises(script_env, tmp_path):
+    run, out, _, _ = script_env
+    ws = WindowSet.load(tmp_path / "w" / "dalia_test.npz")
+    ws.select(np.zeros(len(ws.ppg), dtype=bool)).save(tmp_path / "w" / "wesad_test.npz")
+    with pytest.raises(ValueError, match="wesad_test.*0 windows"):
+        run(sets="dalia_test,wesad_test")
+    assert not out.exists()
 
 
 def test_script_missing_test_set_raises(script_env):

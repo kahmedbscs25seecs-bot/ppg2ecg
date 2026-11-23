@@ -9,6 +9,7 @@ ALL windows, per window length. Low-motion numbers are secondary (see coverage_p
 from __future__ import annotations
 
 import argparse
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -29,10 +30,36 @@ def config_from_checkpoint(state: dict) -> ExperimentConfig:
 
 
 def require_sets(names: list[str], windows_dir: Path) -> None:
-    """Every named set must exist: a missing one would silently change the verdict."""
+    """Every named set must exist and hold windows: else the verdict silently changes."""
     missing = [n for n in names if not (Path(windows_dir) / f"{n}.npz").exists()]
     if missing:
         raise FileNotFoundError(f"window sets {missing} not found in {windows_dir}")
+    empty = []
+    for n in names:
+        with np.load(Path(windows_dir) / f"{n}.npz", allow_pickle=False) as z:
+            if len(z["subject"]) == 0:
+                empty.append(n)
+    if empty:
+        raise ValueError(f"window sets {empty} in {windows_dir} have 0 windows")
+
+
+def quality_filter(windows_dir: Path, sets: list[str]) -> dict | None:
+    """{set: {"kept": n, "dropped": {reason: n}}} from quality_log.csv; None if absent."""
+    log = Path(windows_dir) / "quality_log.csv"
+    if not log.exists():
+        return None
+    out: dict[str, dict] = {}
+    with open(log, newline="") as f:
+        for row in csv.DictReader(f):
+            name = f"{row['dataset']}_{row['split']}"
+            if name not in sets:
+                continue
+            entry = out.setdefault(name, {"kept": 0, "dropped": {}})
+            if row["reason"] == "ok":
+                entry["kept"] += int(row["count"])
+            else:
+                entry["dropped"][row["reason"]] = int(row["count"])
+    return out
 
 
 def build_generator(ckpt: Path, device: str):
@@ -66,8 +93,6 @@ def main() -> None:
     G_E = build_generator(args.ckpt, args.device)
 
     ws = load_sets(sets, args.windows)
-    if len(ws.ppg) == 0:
-        raise ValueError(f"window sets {sets} in {args.windows} are empty")
 
     threshold = None
     if motion_sets:
@@ -79,6 +104,7 @@ def main() -> None:
 
     gen = predict(G_E, ws, args.batch_size, args.device)
     res = evaluate(ws, gen, threshold)
+    res.quality_filter = quality_filter(args.windows, sets)
     res.to_dir(args.out)
 
     plots.plot_overlays(ws, gen, args.out)
@@ -87,6 +113,8 @@ def main() -> None:
     plots.plot_spectrograms(ws.ecg[i], gen[i], args.out / "spectrogram.png")
     plots.plot_hr_bars(res.hr, args.out / "hr_bars.png")
 
+    for ds, n in res.datasets.items():
+        print(f"{ds}: {n['n_subjects']} subjects, {n['n_windows']} windows")
     print(res.hr.to_string(index=False))
     for s, ok in res.verdict.items():
         print(f"hard bar @ {s:>2} s (all windows): {'PASS' if ok else 'FAIL'}")
