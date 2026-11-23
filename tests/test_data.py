@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from ppg2ecg.augment import add_motion_noise
@@ -37,12 +38,12 @@ def test_lengths():
 def test_unpaired_mostly_not_paired_and_resampled_per_epoch():
     ws = make_ws(100)
     ds = UnpairedWindows(ws, ws, seed=3)
-    same = sum(torch.equal(ds[i][0], ds[i][1]) for i in range(100))
-    assert same < 20
-    first = [ds[i][1].clone() for i in range(100)]
+    own = lambda i, e: torch.equal(e, torch.from_numpy(ws.ecg[i]).unsqueeze(0))
+    first = [ds[i][1] for i in range(100)]
+    assert sum(own(i, first[i]) for i in range(100)) < 20
     ds.set_epoch(1)
     second = [ds[i][1] for i in range(100)]
-    assert any(not torch.equal(a, b) for a, b in zip(first, second))
+    assert sum(not torch.equal(a, b) for a, b in zip(first, second)) > 50
 
 
 def test_unpaired_deterministic_and_wraps():
@@ -103,3 +104,31 @@ def test_concat_windowsets_rebases():
     out = concat_windowsets([make_ws(3, rec0=0), make_ws(4, rec0=0)])
     assert len(out.ppg) == 7
     assert len(np.unique(out.record_idx)) == 2
+
+
+def test_augmentation_differs_across_epochs_and_paired_set_epoch():
+    ws = make_ws(10)
+    ds = PairedWindows(ws, augment_p=1.0, seed=5)
+    e0 = ds[3][0].clone()
+    ds.set_epoch(1)
+    assert not torch.equal(e0, ds[3][0])
+    ds.set_epoch(0)
+    assert torch.equal(e0, ds[3][0])
+
+
+def test_empty_sets_rejected():
+    ws, empty = make_ws(3), make_ws(3).select(np.zeros(3, dtype=bool))
+    with pytest.raises(ValueError):
+        UnpairedWindows(empty, ws)
+    with pytest.raises(ValueError):
+        UnpairedWindows(ws, empty)
+    with pytest.raises(ValueError):
+        PairedWindows(empty)
+
+
+def test_tensors_do_not_alias_dataset():
+    ws = make_ws(3)
+    p, e = PairedWindows(ws)[0]
+    p.zero_()
+    e.zero_()
+    assert ws.ppg[0].any() and ws.ecg[0].any()

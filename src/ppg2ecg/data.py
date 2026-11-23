@@ -17,6 +17,8 @@ class _AugmentedPPG(Dataset):
     """Shared PPG fetch with per-item deterministic motion augmentation."""
 
     def __init__(self, ppg: np.ndarray, augment_p: float, seed: int):
+        if len(ppg) == 0:
+            raise ValueError("PPG WindowSet is empty")
         self._ppg = ppg
         self.augment_p = augment_p
         self.seed = seed
@@ -34,11 +36,12 @@ class _AugmentedPPG(Dataset):
             rng = np.random.default_rng([self.seed, self.epoch, i])
             if rng.random() < self.augment_p:
                 x = add_motion_noise(x, rng)
-        return torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).unsqueeze(0)
+        return self._as_tensor(x)
 
     @staticmethod
     def _as_tensor(x: np.ndarray) -> torch.Tensor:
-        return torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).unsqueeze(0)
+        """Copy to float32 [1, N] so tensors never alias dataset memory."""
+        return torch.from_numpy(np.array(x, dtype=np.float32, copy=True)).unsqueeze(0)
 
 
 class UnpairedWindows(_AugmentedPPG):
@@ -46,6 +49,8 @@ class UnpairedWindows(_AugmentedPPG):
 
     def __init__(self, ppg: WindowSet, ecg: WindowSet, augment_p: float = 0.0, seed: int = 42):
         super().__init__(ppg.ppg, augment_p, seed)
+        if len(ecg.ecg) == 0:
+            raise ValueError("ECG WindowSet is empty")
         self._ecg = ecg.ecg
         self.set_epoch(0)
 
