@@ -545,8 +545,8 @@ def test_hard_bar_verdict_columns():
 - [ ] **Step 1: Build the notebook.** Cells:
   1. `git clone https://<token>@github.com/<team>/ppg2ecg` (token from a Kaggle Secret), then `pip install -e ./ppg2ecg`.
   2. Attach `ppg2ecg-windows`.
-  3. `python scripts/train.py configs/e1.yaml --windows /kaggle/input/ppg2ecg-windows --ckpt /kaggle/working/ckpt/e1 --resume`.
-  4. Copy the checkpoint to Drive.
+  3. `python scripts/train.py configs/e1.yaml --windows /kaggle/input/ppg2ecg-windows --ckpt /kaggle/working/ckpt/e1 --resume --mirror <persistent dir>`. `--mirror` copies `last.pt`, `best.pt` and `log.csv` there after every epoch, and `--resume` restores from it when `--ckpt` is empty. Colab: `--mirror /content/drive/MyDrive/ppg2ecg/ckpt/e1` (mount Drive first). Kaggle: a directory that outlives the session, e.g. a synced Drive folder; `/kaggle/working` alone is lost when a session dies.
+  4. If PulseDB is unavailable, remove `pulsedb_train` and `pulsedb_val` from `configs/e1.yaml` (missing sets are an error).
 - [ ] **Step 2: Run E1.** Expected: finishes within 6 h, with `best.pt` and a loss log. If the session dies, rerun the same cell; `--resume` continues.
 - [ ] **Step 3: Evaluate E1** on hospital-val, hospital-test, wrist-val and wrist-test. Expected output: `outputs/e1/*/summary.json`.
 - [ ] **Step 4: Record** E1 numbers in `docs/results.md` (table: experiment × {hospital-test waveform, wrist-test waveform, wrist-test HR gen vs PPG at 4/8/16 s}). Add the **sitting-only gap**: E1 wrist-test HR MAE on DaLiA `sitting` windows vs E1 hospital-test. Commit `docs/results.md`.
