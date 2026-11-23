@@ -3,7 +3,7 @@ from conftest import make_paired_signal
 
 from ppg2ecg.config import FS, WIN
 from ppg2ecg.records import Record
-from ppg2ecg.windows import WindowSet, build_windows
+from ppg2ecg.windows import WindowSet, _prepare, _subject_stats, build_windows
 
 
 def _record(subject="x_1", dataset="x", domain="wrist", seed_hr=70, dur=60, fs_ppg=64,
@@ -72,11 +72,53 @@ def test_metadata_motion_activity_and_record_idx():
     assert ws.motion[late].min() > 0.5 and ws.motion[early].max() < 0.01
 
 
-def test_pooled_subject_normalisation_and_overlap():
+def test_overlap_increases_window_count():
     recs = [_record("x_1", dur=30), _record("x_1", dur=30)]
     ws0, _ = build_windows(recs, overlap=0.0)
     ws1, _ = build_windows(recs, overlap=0.5)
     assert len(ws1.ppg) > len(ws0.ppg)
+
+
+def test_subject_stats_are_pooled_across_records():
+    r1 = _record("x_1", dur=30)
+    r2 = _record("x_1", dur=30, seed_hr=90)
+    r2.ppg = r2.ppg * 5 + 3
+    r2.ecg = r2.ecg * 4
+    prs = [_prepare(r, i)[0] for i, r in enumerate((r1, r2))]
+    pm, ps, em, es = _subject_stats(prs)
+    pv = np.concatenate([q.ppg for q in prs])
+    ev = np.concatenate([q.ecg for q in prs])
+    np.testing.assert_allclose([pm, ps, em, es], [pv.mean(), pv.std(), ev.mean(), ev.std()])
+    sep = [_subject_stats([q]) for q in prs]
+    assert not np.isclose(sep[0][1], ps) and not np.isclose(sep[1][1], ps)
+
+
+def test_ppg_nan_run_is_dropped_after_lag_shift():
+    rec = _record()
+    rec.ppg[30 * 64:32 * 64] = np.nan  # original time 30-32 s
+    ws, rep = build_windows([rec], overlap=0.0)
+    assert rep["x"]["nan"] >= 1
+    # aligned PPG is shifted earlier by 0.25 s: NaN spans aligned time 29.75-31.75 s
+    assert np.all((ws.start_s + WIN / FS <= 29.75) | (ws.start_s >= 31.75))
+    assert np.isfinite(ws.ppg).all()
+
+
+def test_all_nan_record_reason():
+    rec = _record()
+    rec.ecg[:] = np.nan
+    ws, rep = build_windows([rec], overlap=0.0)
+    assert rep["x"]["all_nan"] == 1 and "too_short" not in rep["x"] and len(ws.ppg) == 0
+
+
+def test_concat_rebases_record_idx():
+    a, _ = build_windows([_record("x_1", dur=30), _record("x_2", dur=30)], overlap=0.0)
+    b, _ = build_windows([_record("y_1", dur=30)], overlap=0.0)
+    assert a.record_idx.min() == 0 and b.record_idx.min() == 0
+    c = WindowSet.concat([a, b])
+    assert sorted(set(c.record_idx)) == [0, 1, 2]
+    np.testing.assert_array_equal(c.record_idx[: len(a.ppg)], a.record_idx)
+    assert np.all(c.subject[c.record_idx == 2] == "y_1")
+    assert np.all(np.diff(c.start_s[c.record_idx == 2]) > 0)  # in-record order kept
 
 
 def test_windowset_roundtrip(tmp_path):

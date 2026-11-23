@@ -50,10 +50,21 @@ class WindowSet:
         return WindowSet(**{f.name: getattr(self, f.name)[mask] for f in fields(self)})
 
     @classmethod
-    def concat(cls, parts: list["WindowSet"]) -> "WindowSet":
+    def concat(cls, parts: list["WindowSet"], rebase: bool = True) -> "WindowSet":
+        """Concatenate sets. With rebase, each set's record_idx is offset by the running
+        max + 1 so indices stay unique (each set normally starts at 0)."""
+        parts = [p for p in parts if len(p.ppg)]
+        if rebase:
+            shifted, offset = [], 0
+            for p in parts:
+                q = WindowSet(**{f.name: getattr(p, f.name) for f in fields(p)})
+                q.record_idx = p.record_idx + offset
+                offset = int(q.record_idx.max()) + 1
+                shifted.append(q)
+            parts = shifted
         kw = {}
         for name, (dt, shape) in _EMPTY_SPEC.items():
-            arrs = [getattr(p, name) for p in parts if len(p.ppg)]
+            arrs = [getattr(p, name) for p in parts]
             kw[name] = np.concatenate(arrs) if arrs else np.empty(shape, dtype=dt)
         return cls(**kw)
 
@@ -85,18 +96,18 @@ class _Prepared:
     lag_k: int  # applied lag in samples
 
 
-def _prepare(rec: Record, idx: int) -> _Prepared | None:
-    """Resample, filter and align one record; None if too short or unusable."""
+def _prepare(rec: Record, idx: int) -> tuple[_Prepared | None, str]:
+    """Resample, filter and align one record; (None, reason) if unusable."""
     p, pm = _fill_nan(rec.ppg)
     e, em = _fill_nan(rec.ecg)
     if pm.all() or em.all():
-        return None
+        return None, "all_nan"
     p, e = resample(p, rec.fs_ppg), resample(e, rec.fs_ecg)
     pm = _resample_mask(pm, rec.fs_ppg, len(p))
     em = _resample_mask(em, rec.fs_ecg, len(e))
     n = min(len(p), len(e))
     if n < MIN_SAMPLES:
-        return None
+        return None, "too_short"
     p, e, pm, em = p[:n], e[:n], pm[:n], em[:n]
     p, e = bandpass_ppg(p, FS), bandpass_ecg(e, FS)
     lag_s = estimate_lag(p, e, FS)
@@ -104,8 +115,17 @@ def _prepare(rec: Record, idx: int) -> _Prepared | None:
     p, e = apply_lag(p, e, lag_s, FS)
     pm, em = apply_lag(pm, em, lag_s, FS)
     if len(p) < WIN:
-        return None
-    return _Prepared(rec, idx, p, e, pm | em, k)
+        return None, "too_short"
+    return _Prepared(rec, idx, p, e, pm | em, k), "ok"
+
+
+def _subject_stats(prs: list[_Prepared]) -> tuple[float, float, float, float]:
+    """Pooled (ppg mean, ppg std, ecg mean, ecg std) over a subject's valid samples."""
+    pv = np.concatenate([q.ppg[~q.bad] for q in prs])
+    ev = np.concatenate([q.ecg[~q.bad] for q in prs])
+    pm, ps = (pv.mean(), pv.std()) if len(pv) else (0.0, 1.0)
+    em, es = (ev.mean(), ev.std()) if len(ev) else (0.0, 1.0)
+    return pm, ps or 1.0, em, es or 1.0
 
 
 def _span_values(arr: np.ndarray, fs: float, t0: float, t1: float) -> np.ndarray:
@@ -136,9 +156,9 @@ def build_windows(records: list[Record], overlap: float) -> tuple[WindowSet, Qua
     report: QualityReport = defaultdict(Counter)
     prepared: list[_Prepared] = []
     for i, rec in enumerate(records):
-        prep = _prepare(rec, i)
+        prep, reason = _prepare(rec, i)
         if prep is None:
-            report[rec.dataset]["too_short"] += 1
+            report[rec.dataset][reason] += 1
         else:
             prepared.append(prep)
 
@@ -146,13 +166,7 @@ def build_windows(records: list[Record], overlap: float) -> tuple[WindowSet, Qua
     by_subject: dict[str, list[_Prepared]] = defaultdict(list)
     for pr in prepared:
         by_subject[pr.rec.subject_id].append(pr)
-    stats: dict[str, tuple[float, float, float, float]] = {}
-    for sid, prs in by_subject.items():
-        pv = np.concatenate([q.ppg[~q.bad] for q in prs])
-        ev = np.concatenate([q.ecg[~q.bad] for q in prs])
-        pm, ps = (pv.mean(), pv.std()) if len(pv) else (0.0, 1.0)
-        em, es = (ev.mean(), ev.std()) if len(ev) else (0.0, 1.0)
-        stats[sid] = (pm, ps or 1.0, em, es or 1.0)
+    stats = {sid: _subject_stats(prs) for sid, prs in by_subject.items()}
 
     parts: list[WindowSet] = []
     for pr in prepared:
@@ -191,4 +205,4 @@ def build_windows(records: list[Record], overlap: float) -> tuple[WindowSet, Qua
             motion=np.asarray(rows["motion"], dtype=float),
             activity=np.asarray(rows["activity"]),
         ))
-    return WindowSet.concat(parts), dict(report)
+    return WindowSet.concat(parts, rebase=False), dict(report)

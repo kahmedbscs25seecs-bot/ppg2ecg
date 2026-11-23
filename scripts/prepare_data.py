@@ -48,13 +48,14 @@ def load_all(raw: Path) -> dict[str, list]:
 
 def prepare(records: dict[str, list], out: Path, splits_path: Path) -> None:
     """Split by subject and write {dataset}_{split}.npz plus quality_log.csv."""
-    if splits_path.exists():
-        splits = load_splits(splits_path)
-    else:
-        subjects = {ds: sorted({r.subject_id for r in recs}) for ds, recs in records.items()}
-        splits = make_splits(subjects)
+    splits = load_splits(splits_path) if splits_path.exists() else {}
+    new = {ds: sorted({r.subject_id for r in recs}) for ds, recs in records.items()
+           if ds not in splits}
+    if new:
+        # per-dataset rng: identical to a full-data first run; existing entries untouched
+        splits.update(make_splits(new))
         save_splits(splits, splits_path)
-        print(f"wrote {splits_path}")
+        print(f"wrote splits for {sorted(new)} to {splits_path}")
 
     out.mkdir(parents=True, exist_ok=True)
     log_rows = []

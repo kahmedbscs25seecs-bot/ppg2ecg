@@ -34,3 +34,15 @@ def test_splits_roundtrip(tmp_path):
     p = tmp_path / "sub" / "splits.json"
     save_splits(s, p)
     assert load_splits(p) == s
+
+
+def test_wrist_dataset_needs_15_subjects():
+    with pytest.raises(ValueError, match="15"):
+        make_splits({"wesad": [f"wesad_S{i}" for i in range(1, 14)]})
+
+
+def test_load_splits_rejects_overlap(tmp_path):
+    p = tmp_path / "s.json"
+    save_splits({"bidmc": {"train": ["a", "b"], "val": ["b"], "test": ["c"]}}, p)
+    with pytest.raises(ValueError, match="more than one split"):
+        load_splits(p)

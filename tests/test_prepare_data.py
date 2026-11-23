@@ -16,12 +16,12 @@ prepare_data = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(prepare_data)
 
 
-def _recs(n_subjects=15, dur=12):
+def _recs(n_subjects=15, dur=12, dataset="dalia", domain="wrist"):
     out = []
     for i in range(1, n_subjects + 1):
         ppg, _, _ = make_paired_signal(70, 0.25, 64, dur)
         _, ecg, _ = make_paired_signal(70, 0.25, 700, dur)
-        out.append(Record(f"dalia_S{i}", "dalia", "wrist", ppg, 64, ecg, 700, 30.0))
+        out.append(Record(f"{dataset}_S{i}", dataset, domain, ppg, 64, ecg, 700, 30.0))
     return out
 
 
@@ -44,11 +44,23 @@ def test_prepare_writes_files_and_creates_splits_once(tmp_path):
 
 def test_prepare_rejects_subject_missing_from_existing_splits(tmp_path):
     sp = tmp_path / "splits.json"
-    save_splits(make_splits({"dalia": [f"dalia_S{i}" for i in range(1, 15)]}), sp)
-    with pytest.raises(ValueError, match="dalia_S15"):
-        prepare_data.prepare({"dalia": _recs()}, tmp_path / "out", sp)
+    save_splits(make_splits({"dalia": [f"dalia_S{i}" for i in range(1, 16)]}), sp)
+    with pytest.raises(ValueError, match="dalia_S16"):
+        prepare_data.prepare({"dalia": _recs(16)}, tmp_path / "out", sp)
 
 
 def test_load_all_skips_missing_subfolders(tmp_path, capsys):
     assert prepare_data.load_all(tmp_path) == {}
     assert "WARNING" in capsys.readouterr().out
+
+
+def test_prepare_adds_new_dataset_without_touching_existing(tmp_path):
+    sp = tmp_path / "splits.json"
+    prepare_data.prepare({"dalia": _recs()}, tmp_path / "out", sp)
+    dalia_before = load_splits(sp)["dalia"]
+    bid = _recs(12, dataset="bidmc", domain="hospital")
+    prepare_data.prepare({"dalia": _recs(), "bidmc": bid}, tmp_path / "out", sp)
+    got = load_splits(sp)
+    assert got["dalia"] == dalia_before
+    assert got["bidmc"] == make_splits({"bidmc": sorted(r.subject_id for r in bid)})["bidmc"]
+    assert set(got) == {"dalia", "bidmc"}

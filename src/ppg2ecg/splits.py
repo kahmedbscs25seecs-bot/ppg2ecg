@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 WRIST_DATASETS = {"dalia", "wesad"}
+WRIST_SUBJECTS = 15
 WRIST_VAL, WRIST_TEST = 2, 3  # the rest (10 of 15) is train
 
 
@@ -15,6 +16,8 @@ def make_splits(subjects: dict[str, list[str]], seed: int = 42) -> dict[str, dic
     out = {}
     for ds, ids in subjects.items():
         ordered = sorted(ids)
+        if ds in WRIST_DATASETS and len(ordered) != WRIST_SUBJECTS:
+            raise ValueError(f"{ds}: expected {WRIST_SUBJECTS} subjects, got {len(ordered)}")
         perm = np.random.default_rng(seed).permutation(len(ordered))
         shuffled = [ordered[i] for i in perm]
         if ds in WRIST_DATASETS:
@@ -36,4 +39,12 @@ def save_splits(splits: dict, path: str | Path) -> None:
 
 
 def load_splits(path: str | Path) -> dict[str, dict[str, list[str]]]:
-    return json.loads(Path(path).read_text())
+    splits = json.loads(Path(path).read_text())
+    for ds, d in splits.items():
+        seen = set()
+        for k in ("train", "val", "test"):
+            ids = set(d[k])
+            if seen & ids:
+                raise ValueError(f"{ds}: subjects appear in more than one split: {sorted(seen & ids)}")
+            seen |= ids
+    return splits
