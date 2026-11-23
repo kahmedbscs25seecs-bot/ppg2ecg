@@ -64,3 +64,37 @@ def test_prepare_adds_new_dataset_without_touching_existing(tmp_path):
     assert got["dalia"] == dalia_before
     assert got["bidmc"] == make_splits({"bidmc": sorted(r.subject_id for r in bid)})["bidmc"]
     assert set(got) == {"dalia", "bidmc"}
+
+
+def test_prepare_rejects_split_subject_without_records(tmp_path):
+    sp = tmp_path / "splits.json"
+    save_splits(make_splits({"dalia": [f"dalia_S{i}" for i in range(1, 16)]}), sp)
+    gone = load_splits(sp)["dalia"]["test"][0]
+    recs = [r for r in _recs() if r.subject_id != gone]
+    with pytest.raises(ValueError, match=gone):
+        prepare_data.prepare({"dalia": recs}, tmp_path / "out", sp)
+    assert not list((tmp_path / "out").glob("*.npz"))
+
+
+def test_prepare_rejects_split_with_zero_windows(tmp_path):
+    sp = tmp_path / "splits.json"
+    save_splits(make_splits({"dalia": [f"dalia_S{i}" for i in range(1, 16)]}), sp)
+    val = set(load_splits(sp)["dalia"]["val"])
+    recs = _recs()
+    for r in recs:
+        if r.subject_id in val:
+            r.ecg[:] = 0.0  # flat ECG: every window fails quality
+    with pytest.raises(ValueError, match="dalia_val"):
+        prepare_data.prepare({"dalia": recs}, tmp_path / "out", sp)
+    assert not (tmp_path / "out" / "dalia_val.npz").exists()
+
+
+def test_load_all_raises_when_existing_folder_has_no_data(tmp_path):
+    (tmp_path / "WESAD").mkdir()
+    with pytest.raises(FileNotFoundError, match="wesad"):
+        prepare_data.load_all(tmp_path)
+
+
+def test_splits_default_is_repo_splits_file():
+    args = prepare_data.parse_args(["--raw", "r", "--out", "o"])
+    assert args.splits == Path(__file__).resolve().parents[1] / "splits" / "splits.json"

@@ -13,12 +13,16 @@ FS_ECG = 700.0
 
 
 def subject_pickles(root: Path | str) -> list[tuple[int, Path]]:
-    """Find S{i}/S{i}.pkl under root, sorted numerically (S2 before S10)."""
+    """Find S{i}/S{i}.pkl under root, sorted numerically (S2 before S10).
+
+    Raises FileNotFoundError when there are none (e.g. a wrongly nested unzip)."""
     found = []
     for p in Path(root).glob("S*/S*.pkl"):
         m = re.fullmatch(r"S(\d+)", p.stem)
         if m:
             found.append((int(m.group(1)), p))
+    if not found:
+        raise FileNotFoundError(f"no subject pickles (S*/S*.pkl) found under {root}")
     return sorted(found)
 
 

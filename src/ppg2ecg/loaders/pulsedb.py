@@ -109,7 +109,7 @@ def load_pulsedb(root: Path | str, max_subjects: int = 800,
                 if len(segments[sid]) < max_segments_per_subject:
                     segments[sid].append((path, i))
 
-    # Pass 2: read only the selected segments.
+    # Pass 2: read only the selected segments, one batched sorted-index read per file.
     chosen = _select_subjects(subject_age, max_subjects, seed)
     wanted: dict[Path, list[tuple[str, int]]] = {}
     for sid in chosen:
@@ -122,8 +122,11 @@ def load_pulsedb(root: Path | str, max_subjects: int = 800,
             sigs = g[SIGNALS_KEY]
             transposed = _is_transposed(sigs.shape)
             ages = np.asarray(g[AGE_KEY][()], dtype=np.float64).reshape(-1)
+            idx = sorted({i for _, i in wanted[path]})  # h5py needs increasing indices
+            block = sigs[:, :, idx] if transposed else sigs[idx]
+            row = {i: j for j, i in enumerate(idx)}
             for sid, i in wanted[path]:
-                seg = sigs[:, :, i].T if transposed else sigs[i]
+                seg = block[:, :, row[i]].T if transposed else block[row[i]]
                 records.append(Record(
                     subject_id=f"pulsedb_{sid}", dataset="pulsedb", domain="hospital",
                     ppg=np.asarray(seg[PPG_CH], dtype=np.float64), fs_ppg=FS,

@@ -225,3 +225,25 @@ def test_bidmc_missing_channel_raises(tmp_path):
                 p_signal=np.zeros((100, 2)), write_dir=str(tmp_path), fmt=["16"] * 2)
     with pytest.raises(ValueError, match=r"PLETH.*RESP.*II"):
         load_bidmc(tmp_path)
+
+
+def test_pulsedb_reads_each_file_in_one_batched_call(tmp_path, monkeypatch):
+    sigs = _fake_pulsedb(tmp_path / "a.mat", [("a", 20.0, 3), ("b", 50.0, 2), ("c", 80.0, 4)])
+    calls = []
+    real = h5py.Dataset.__getitem__
+
+    def spy(self, key):
+        if self.name.endswith("/Signals"):
+            calls.append(key)
+        return real(self, key)
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", spy)
+    recs = load_pulsedb(tmp_path, max_segments_per_subject=2)
+    assert len(calls) == 1
+    got = {(r.subject_id, r.ecg.tobytes()) for r in recs}
+    rows = {"a": [0, 1], "b": [3, 4], "c": [5, 6]}
+    want = {(f"pulsedb_{s}", sigs[i, 0].tobytes()) for s, idx in rows.items() for i in idx}
+    assert got == want
+    for r in recs:
+        i = next(i for i in range(len(sigs)) if np.array_equal(sigs[i, 0], r.ecg))
+        np.testing.assert_array_equal(r.ppg, sigs[i, 1])

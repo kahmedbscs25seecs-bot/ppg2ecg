@@ -29,7 +29,7 @@ def _detect(name: str, fn, signal: np.ndarray) -> np.ndarray:
         except (IndexError, ValueError, TypeError) as exc:
             if not _is_degenerate(exc):
                 raise
-            logger.warning("%s detection failed on degenerate input: %s", name, exc)
+            logger.debug("%s detection failed on degenerate input: %s", name, exc)
             return np.array([], dtype=int)
 
 

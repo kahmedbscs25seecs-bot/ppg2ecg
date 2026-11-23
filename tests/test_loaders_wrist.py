@@ -1,6 +1,7 @@
 import pickle
 
 import numpy as np
+import pytest
 
 from ppg2ecg.loaders.dalia import ACTIVITY_LABELS, load_dalia
 from ppg2ecg.loaders.wesad import LABELS, load_wesad
@@ -86,3 +87,12 @@ def test_wesad_unknown_label_missing_readme_and_order(tmp_path):
     assert [r.subject_id for r in recs] == ["wesad_S3", "wesad_S10"]
     assert recs[0].activity[0] == "unknown"
     assert np.isnan(recs[1].age)
+
+
+@pytest.mark.parametrize("loader", [load_dalia, load_wesad])
+def test_wrist_loader_without_pickles_raises(loader, tmp_path):
+    (tmp_path / "S2").mkdir()  # folder exists but holds no S2.pkl
+    with pytest.raises(FileNotFoundError, match="S"):
+        loader(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        loader(tmp_path / "does_not_exist")

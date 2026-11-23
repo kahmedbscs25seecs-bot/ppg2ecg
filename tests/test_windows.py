@@ -1,9 +1,13 @@
+import time
+
 import numpy as np
 from conftest import make_paired_signal
 
 from ppg2ecg.config import FS, WIN
 from ppg2ecg.records import Record
-from ppg2ecg.windows import WindowSet, _prepare, _subject_stats, build_windows
+from ppg2ecg.windows import (
+    WindowSet, _prepare, _record_meta, _subject_stats, _window_meta, build_windows,
+)
 
 
 def _record(subject="x_1", dataset="x", domain="wrist", seed_hr=70, dur=60, fs_ppg=64,
@@ -131,3 +135,39 @@ def test_windowset_roundtrip(tmp_path):
         np.testing.assert_array_equal(getattr(ws, f), getattr(back, f))
     sub = back.select(back.start_s < 10)
     assert len(sub.ppg) == int((back.start_s < 10).sum())
+
+
+def test_window_meta_is_fast_on_long_activity_arrays():
+    # WESAD: a 700 Hz label per sample, ~5M per subject. Encoding once per record plus
+    # 50 window lookups must stay cheap (it used to cost ~0.7 s per window).
+    labels = np.array(["wesad_baseline", "wesad_stress", "unknown"], dtype=object)
+    act = labels[np.arange(5_000_000) // 1_000_000 % 3]
+    rec = _record(dur=5, activity=act, fs_activity=700.0)
+    t0 = time.perf_counter()
+    meta = _record_meta(rec)
+    got = [_window_meta(meta, 0, int(s * FS))[1] for s in np.arange(50) * 100.0]
+    assert time.perf_counter() - t0 < 2.0
+    # 1M labels = 1428.6 s per block: baseline, stress, unknown, baseline, stress
+    expect = [labels[int(s * 700) // 1_000_000 % 3] for s in np.arange(50) * 100.0 + 2.0]
+    assert got == expect
+
+
+def test_window_meta_activity_ties_go_to_first_sorted_label():
+    act = np.array(["walk", "sit"] * 2)  # 4 s at 1 Hz: one window, 2 vs 2
+    rec = _record(dur=5, activity=act, fs_activity=1.0)
+    assert _window_meta(_record_meta(rec), 0, 0)[1] == "sit"
+
+
+def test_clipped_raw_ppg_windows_are_dropped():
+    # Pulse tops in 20-30 s (original time) saturate at the record's raw max. Filtering
+    # removes the plateau, so only the raw-signal rail mask can catch it.
+    rec = _record()
+    seg = slice(20 * 64, 30 * 64)
+    rec.ppg[seg] = np.minimum(rec.ppg[seg] * 3, rec.ppg.max())
+    ws, rep = build_windows([rec], overlap=0.0)
+    clean, rep_clean = build_windows([_record()], overlap=0.0)
+    assert "clipped" not in rep_clean["x"]
+    assert rep["x"]["clipped"] >= 2
+    inside = (ws.start_s >= 19.75) & (ws.start_s + WIN / FS <= 29.75)  # lag-shifted span
+    assert not inside.any()
+    assert len(ws.ppg) == len(clean.ppg) - rep["x"]["clipped"]

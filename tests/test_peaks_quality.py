@@ -66,15 +66,16 @@ def test_window_ok_rejects_flat_ecg():
 
 @pytest.mark.parametrize("sig", [np.ones(512), np.ones(5), np.array([])])
 def test_degenerate_input_returns_empty(sig, caplog):
-    with caplog.at_level("WARNING", logger="ppg2ecg.peaks"):
+    with caplog.at_level("DEBUG", logger="ppg2ecg.peaks"):
         assert ecg_rpeaks(sig).size == 0
         assert ppg_peaks(sig).size == 0
 
 
-def test_degenerate_input_is_logged(caplog):
-    with caplog.at_level("WARNING", logger="ppg2ecg.peaks"):
+def test_degenerate_input_is_logged_at_debug_only(caplog):
+    with caplog.at_level("DEBUG", logger="ppg2ecg.peaks"):
         ppg_peaks(np.ones(512))
     assert "degenerate" in caplog.text
+    assert {r.levelname for r in caplog.records} == {"DEBUG"}
 
 
 def test_unexpected_errors_propagate(monkeypatch):

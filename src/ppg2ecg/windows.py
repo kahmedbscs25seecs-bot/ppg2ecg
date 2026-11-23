@@ -6,10 +6,11 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from .align import apply_lag, estimate_lag
 from .config import FS, WIN
-from .quality import window_ok
+from .quality import CLIP_FRAC, rail_mask, window_ok
 from .records import Record
 from .signals import bandpass_ecg, bandpass_ppg, minmax_window, resample, segment
 
@@ -93,6 +94,7 @@ class _Prepared:
     ppg: np.ndarray  # filtered + aligned, not yet normalised
     ecg: np.ndarray
     bad: np.ndarray  # bool, originally-NaN samples (aligned grid)
+    rail: np.ndarray  # bool, raw PPG at the record's max/min (aligned grid)
     lag_k: int  # applied lag in samples
 
 
@@ -102,21 +104,26 @@ def _prepare(rec: Record, idx: int) -> tuple[_Prepared | None, str]:
     e, em = _fill_nan(rec.ecg)
     if pm.all() or em.all():
         return None, "all_nan"
+    # Clipping: raw samples at the record's rail. Resampling rings around a plateau, so
+    # the mask is taken on the raw grid and carried over like the NaN mask.
+    rail = rail_mask(np.where(pm, np.nan, p))
     p, e = resample(p, rec.fs_ppg), resample(e, rec.fs_ecg)
     pm = _resample_mask(pm, rec.fs_ppg, len(p))
+    rail = _resample_mask(rail, rec.fs_ppg, len(p))
     em = _resample_mask(em, rec.fs_ecg, len(e))
     n = min(len(p), len(e))
     if n < MIN_SAMPLES:
         return None, "too_short"
-    p, e, pm, em = p[:n], e[:n], pm[:n], em[:n]
+    p, e, pm, em, rail = p[:n], e[:n], pm[:n], em[:n], rail[:n]
     p, e = bandpass_ppg(p, FS), bandpass_ecg(e, FS)
     lag_s = estimate_lag(p, e, FS)
     k = int(round(lag_s * FS))
     p, e = apply_lag(p, e, lag_s, FS)
     pm, em = apply_lag(pm, em, lag_s, FS)
+    rail, _ = apply_lag(rail, em, lag_s, FS)
     if len(p) < WIN:
         return None, "too_short"
-    return _Prepared(rec, idx, p, e, pm | em, k), "ok"
+    return _Prepared(rec, idx, p, e, pm | em, rail, k), "ok"
 
 
 def _subject_stats(prs: list[_Prepared]) -> tuple[float, float, float, float]:
@@ -134,21 +141,46 @@ def _span_values(arr: np.ndarray, fs: float, t0: float, t1: float) -> np.ndarray
     return arr[a0:min(a1, len(arr))]
 
 
-def _window_meta(rec: Record, k: int, start: int) -> tuple[float, str]:
+@dataclass
+class _RecordMeta:
+    """Per-record ACC/activity in a form that is cheap to slice per window."""
+    acc: np.ndarray | None  # float [n, 3]
+    fs_acc: float | None
+    act_codes: np.ndarray | None  # int [n], index into act_labels
+    act_labels: np.ndarray | None  # str, sorted
+    fs_activity: float | None
+
+
+def _record_meta(rec: Record) -> _RecordMeta:
+    """Encode the record's activity labels once (WESAD has ~5M labels per subject)."""
+    acc = np.asarray(rec.acc, dtype=float) if rec.acc is not None and rec.fs_acc else None
+    codes = labels = None
+    if rec.activity is not None and rec.fs_activity:
+        raw_codes, uniques = pd.factorize(np.asarray(rec.activity).reshape(-1),
+                                          use_na_sentinel=False)
+        uniques = np.array([str(u) for u in uniques])
+        order = np.argsort(uniques, kind="stable")
+        rank = np.empty(len(order), dtype=np.intp)
+        rank[order] = np.arange(len(order))
+        codes, labels = rank[raw_codes], uniques[order]
+    return _RecordMeta(acc, rec.fs_acc, codes, labels, rec.fs_activity)
+
+
+def _window_meta(meta: _RecordMeta, k: int, start: int) -> tuple[float, str]:
     """(motion, activity) over the window span, in aligned-PPG original time."""
     t0 = (start + k) / FS
     t1 = t0 + WIN / FS
     motion = np.nan
-    if rec.acc is not None and rec.fs_acc:
-        seg = _span_values(np.asarray(rec.acc, dtype=float), rec.fs_acc, t0, t1)
+    if meta.acc is not None:
+        seg = _span_values(meta.acc, meta.fs_acc, t0, t1)
         if len(seg):
             motion = float(np.std(np.sqrt((seg ** 2).sum(axis=1))))
     activity = "unknown"
-    if rec.activity is not None and rec.fs_activity:
-        seg = _span_values(np.asarray(rec.activity).astype(str), rec.fs_activity, t0, t1)
+    if meta.act_codes is not None:
+        seg = _span_values(meta.act_codes, meta.fs_activity, t0, t1)
         if len(seg):
-            labels, counts = np.unique(seg, return_counts=True)  # sorted: ties -> first
-            activity = str(labels[np.argmax(counts)])
+            # labels are sorted and argmax takes the first max: ties -> first label
+            activity = str(meta.act_labels[np.argmax(np.bincount(seg))])
     return motion, activity
 
 
@@ -178,13 +210,17 @@ def build_windows(records: list[Record], overlap: float) -> tuple[WindowSet, Qua
         e[pr.bad] = np.nan
         pw, starts = segment(p, WIN, overlap)
         ew, _ = segment(e, WIN, overlap)
+        rw, _ = segment(pr.rail, WIN, overlap)
+        meta = _record_meta(rec)
         rows = {k: [] for k in ("ppg", "ecg", "start_s", "motion", "activity")}
-        for pwin, ewin, s in zip(pw, ew, starts):
+        for pwin, ewin, rwin, s in zip(pw, ew, rw, starts):
             ok, reason = window_ok(pwin, ewin, FS)
+            if reason in ("ok", "no_rpeaks") and rwin.mean() > CLIP_FRAC:
+                ok, reason = False, "clipped"  # raw PPG saturated (filtering hides it)
             report[rec.dataset][reason] += 1
             if not ok:
                 continue
-            motion, activity = _window_meta(rec, pr.lag_k, int(s))
+            motion, activity = _window_meta(meta, pr.lag_k, int(s))
             rows["ppg"].append(minmax_window(pwin))
             rows["ecg"].append(minmax_window(ewin))
             rows["start_s"].append(s / FS)
