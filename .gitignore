@@ -1,0 +1,12 @@
+data/
+checkpoints/
+outputs/
+*.npz
+*.pt
+*.pkl
+*.mat
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.superpowers/
