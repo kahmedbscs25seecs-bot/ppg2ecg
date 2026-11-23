@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Wrist PPG to ECG translation with a CycleGAN"
 requires-python = ">=3.10"
 dependencies = [
-    "torch>=2.1",
+    "torch>=2.3",
     "numpy",
     "scipy",
     "neurokit2",

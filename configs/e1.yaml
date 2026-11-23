@@ -1,0 +1,19 @@
+# E1: unpaired CycleGAN on hospital data (BIDMC + CapnoBase + PulseDB).
+name: e1
+train_sets: [bidmc_train, capno_train, pulsedb_train]
+val_sets: [bidmc_val, capno_val, pulsedb_val]
+paired: false
+init_from: null
+epochs: 15
+decay_start_epoch: 10
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5
+loss: {alpha: 3.0, beta: 1.0, lam: 30.0, paired: 0.0}
+use_freq_disc: true
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null
+num_workers: 2
+seed: 42

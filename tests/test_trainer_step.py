@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 from conftest import make_paired_signal
 
@@ -67,3 +68,25 @@ def test_overfit_tiny_batch_reduces_cycle_loss():
     for _ in range(49):
         last = t.train_step(ppg, ecg, paired=False)["cyc"]
     assert last < 0.5 * first
+
+
+def test_step_reports_time_and_freq_disc_losses():
+    p, e = _batch()
+    out = CycleGANTrainer(0.25, LossWeights()).train_step(p, e, paired=False)
+    assert out["d_total"] == pytest.approx(out["d_t"] + out["d_f"], rel=1e-5)
+    assert out["d_f"] > 0
+    out = CycleGANTrainer(0.25, LossWeights(), use_freq_disc=False).train_step(p, e, paired=False)
+    assert out["d_f"] == 0 and out["d_total"] == pytest.approx(out["d_t"])
+
+
+def test_discriminators_unfrozen_when_generator_step_raises():
+    p, e = _batch()
+    t = CycleGANTrainer(0.25, LossWeights())
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    t.G_E.forward = boom
+    with pytest.raises(RuntimeError):
+        t.train_step(p, e, paired=False)
+    assert all(q.requires_grad for d in t.discriminators for q in d.parameters())
