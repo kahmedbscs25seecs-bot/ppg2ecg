@@ -37,6 +37,12 @@ def test_window_ok_rejects_clipped():
     assert window_ok(clipped, ecg)[1] == "clipped"
 
 
+def test_window_ok_rejects_clipped_at_min():
+    ppg, ecg, _ = make_paired_signal(70, 0.25, 128, 4)
+    clipped = np.maximum(ppg, np.percentile(ppg, 20))
+    assert window_ok(clipped, ecg)[1] == "clipped"
+
+
 def test_window_ok_rejects_no_rpeaks():
     ppg, _, _ = make_paired_signal(70, 0.25, 128, 4)
     ecg = np.sin(2 * np.pi * 0.05 * np.arange(512) / 128)  # slow drift, no beats

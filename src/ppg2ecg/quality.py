@@ -15,9 +15,8 @@ def window_ok(ppg_w: np.ndarray, ecg_w: np.ndarray, fs: int = FS) -> tuple[bool,
         return False, "nan"
     if ppg_w.std() < FLAT_STD or ecg_w.std() < FLAT_STD:
         return False, "flat"
-    # Max only: the synthetic fixture's Gaussian-pulse baseline legitimately sits at its
-    # minimum for most samples, so a min check would reject every clean synthetic window.
-    if (np.abs(ppg_w - ppg_w.max()) < CLIP_TOL).mean() > CLIP_FRAC:
+    at_rail = (np.abs(ppg_w - ppg_w.max()) < CLIP_TOL) | (np.abs(ppg_w - ppg_w.min()) < CLIP_TOL)
+    if at_rail.mean()> CLIP_FRAC:
         return False, "clipped"
     if len(ecg_rpeaks(ecg_w, fs)) < 2:
         return False, "no_rpeaks"
