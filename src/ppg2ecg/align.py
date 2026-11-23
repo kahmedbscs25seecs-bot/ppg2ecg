@@ -12,7 +12,10 @@ SNAP_S = 0.06  # detectors can be a few samples off the true maximum; snap to it
 
 
 def _snap_to_max(x: np.ndarray, idx: np.ndarray, fs: int) -> np.ndarray:
-    """Move each peak index to the local maximum of x within +/- SNAP_S."""
+    """Move each peak index to the local maximum of x within +/- SNAP_S.
+
+    Pass an already polarity-neutral signal if peaks may be negative.
+    """
     w = int(round(SNAP_S * fs))
     out = np.empty(len(idx), dtype=int)
     for j, i in enumerate(idx):
@@ -26,7 +29,7 @@ def estimate_lag(ppg: np.ndarray, ecg: np.ndarray, fs: int = FS) -> float:
 
     Falls back to LAG_DEFAULT when fewer than LAG_MIN_BEATS beats are matched.
     """
-    r_peaks = _snap_to_max(ecg, ecg_rpeaks(ecg, fs), fs)
+    r_peaks = _snap_to_max(np.abs(ecg - np.median(ecg)), ecg_rpeaks(ecg, fs), fs)
     p_peaks = np.sort(_snap_to_max(ppg, ppg_peaks(ppg, fs), fs))
     delays = []
     for r in r_peaks:
@@ -43,7 +46,10 @@ def estimate_lag(ppg: np.ndarray, ecg: np.ndarray, fs: int = FS) -> float:
 def apply_lag(
     ppg: np.ndarray, ecg: np.ndarray, lag_s: float, fs: int = FS
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Shift PPG earlier by lag_s and trim both signals to equal length."""
+    """Shift PPG earlier by lag_s and trim both signals to equal length.
+
+    Returns two empty arrays when the lag exceeds the record length.
+    """
     k = int(round(lag_s * fs))
     if k < 0:
         raise ValueError(f"lag_s must be non-negative, got {lag_s}")
