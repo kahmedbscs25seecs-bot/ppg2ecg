@@ -1,6 +1,9 @@
 import numpy as np
 from conftest import make_paired_signal
 
+import pytest
+
+import ppg2ecg.peaks as peaks_mod
 from ppg2ecg.peaks import ecg_rpeaks, hr_from_peaks, ppg_peaks
 from ppg2ecg.quality import window_ok
 
@@ -47,3 +50,49 @@ def test_window_ok_rejects_no_rpeaks():
     ppg, _, _ = make_paired_signal(70, 0.25, 128, 4)
     ecg = np.sin(2 * np.pi * 0.05 * np.arange(512) / 128)  # slow drift, no beats
     assert window_ok(ppg, ecg) == (False, "no_rpeaks")
+
+
+def test_window_ok_rejects_inf_as_nan():
+    ppg, ecg, _ = make_paired_signal(70, 0.25, 128, 4)
+    bad = ecg.copy()
+    bad[5] = np.inf
+    assert window_ok(ppg, bad) == (False, "nan")
+
+
+def test_window_ok_rejects_flat_ecg():
+    ppg, _, _ = make_paired_signal(70, 0.25, 128, 4)
+    assert window_ok(ppg, np.full(512, 0.3)) == (False, "flat")
+
+
+@pytest.mark.parametrize("sig", [np.ones(512), np.ones(5), np.array([])])
+def test_degenerate_input_returns_empty(sig, caplog):
+    with caplog.at_level("WARNING", logger="ppg2ecg.peaks"):
+        assert ecg_rpeaks(sig).size == 0
+        assert ppg_peaks(sig).size == 0
+
+
+def test_degenerate_input_is_logged(caplog):
+    with caplog.at_level("WARNING", logger="ppg2ecg.peaks"):
+        ppg_peaks(np.ones(512))
+    assert "degenerate" in caplog.text
+
+
+def test_unexpected_errors_propagate(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("api changed")
+
+    monkeypatch.setattr(peaks_mod.nk, "ppg_findpeaks", boom)
+    monkeypatch.setattr(peaks_mod.nk, "ecg_peaks", boom)
+    with pytest.raises(RuntimeError):
+        ppg_peaks(np.ones(512))
+    with pytest.raises(RuntimeError):
+        ecg_rpeaks(np.ones(512))
+
+
+def test_unexpected_typeerror_propagates(monkeypatch):
+    def boom(*a, **k):
+        raise TypeError("bad dtype")
+
+    monkeypatch.setattr(peaks_mod.nk, "ppg_findpeaks", boom)
+    with pytest.raises(TypeError):
+        ppg_peaks(np.ones(512))

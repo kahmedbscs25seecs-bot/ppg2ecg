@@ -11,12 +11,12 @@ CLIP_FRAC = 0.05
 
 def window_ok(ppg_w: np.ndarray, ecg_w: np.ndarray, fs: int = FS) -> tuple[bool, str]:
     """Return (ok, reason); reason is ok|nan|flat|clipped|no_rpeaks."""
-    if np.isnan(ppg_w).any() or np.isnan(ecg_w).any():
+    if not (np.isfinite(ppg_w).all() and np.isfinite(ecg_w).all()):
         return False, "nan"
     if ppg_w.std() < FLAT_STD or ecg_w.std() < FLAT_STD:
         return False, "flat"
     at_rail = (np.abs(ppg_w - ppg_w.max()) < CLIP_TOL) | (np.abs(ppg_w - ppg_w.min()) < CLIP_TOL)
-    if at_rail.mean()> CLIP_FRAC:
+    if at_rail.mean() > CLIP_FRAC:
         return False, "clipped"
     if len(ecg_rpeaks(ecg_w, fs)) < 2:
         return False, "no_rpeaks"
