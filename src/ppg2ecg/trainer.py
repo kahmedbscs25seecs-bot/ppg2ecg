@@ -9,6 +9,7 @@ import random
 import shutil
 import time
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -28,20 +29,29 @@ LOSS_KEYS = ["g_total", "d_total", "d_t", "d_f", "adv_t", "adv_f", "cyc", "paire
 LOG_FIELDS = ["epoch", *LOSS_KEYS, "val_hr_mae", "failure_rate", "lr", "elapsed_hours"]
 
 
-def load_sets(names: list[str], windows_dir: Path, max_subjects_per_set: int | None = None) -> WindowSet:
-    """Load and concatenate `<windows_dir>/<name>.npz`; missing files warn and are skipped.
+def load_sets(names: list[str], windows_dir: Path,
+              max_subjects_per_set: int | dict[str, int] | None = None,
+              seed: int = 42) -> WindowSet:
+    """Load and concatenate `<windows_dir>/<name>.npz`.
 
-    With max_subjects_per_set, each set keeps only its first N subjects in sorted order.
+    A missing or empty set raises: drop unavailable sets from the config instead.
+    max_subjects_per_set (N, or {set name: N}) keeps a seeded random choice of N
+    subjects from the set's sorted subject list.
     """
+    missing = [n for n in names if not (Path(windows_dir) / f"{n}.npz").exists()]
+    if missing:
+        raise FileNotFoundError(f"window sets {missing} not found in {windows_dir}; "
+                                "remove unavailable sets from the config")
     parts = []
     for name in names:
-        path = Path(windows_dir) / f"{name}.npz"
-        if not path.exists():
-            warnings.warn(f"window set {name} not found at {path}; skipping it", stacklevel=2)
-            continue
-        ws = WindowSet.load(path)
-        if max_subjects_per_set is not None:
-            keep = np.unique(ws.subject)[:max_subjects_per_set]  # np.unique returns sorted values
+        ws = WindowSet.load(Path(windows_dir) / f"{name}.npz")
+        if len(ws.ppg) == 0:
+            raise ValueError(f"window set {name} in {windows_dir} has 0 windows")
+        n = (max_subjects_per_set.get(name) if isinstance(max_subjects_per_set, dict)
+             else max_subjects_per_set)
+        subjects = np.unique(ws.subject)  # sorted
+        if n is not None and n < len(subjects):
+            keep = np.random.default_rng(seed).choice(subjects, size=n, replace=False)
             ws = ws.select(np.isin(ws.subject, keep))
         parts.append(ws)
     return concat_windowsets(parts)
@@ -188,8 +198,9 @@ class CycleGANTrainer:
         return {n: getattr(self, n) for n in NETS if getattr(self, n) is not None}
 
     def save(self, path: Path, epoch: int, elapsed_hours: float, best_val: float,
-             cfg: ExperimentConfig) -> None:
-        """Atomically write the full training state. `epoch` = number of completed epochs.
+             cfg: ExperimentConfig, since_best: int = 0) -> None:
+        """Atomically write the full training state. `epoch` = number of completed epochs;
+        `since_best` = epochs since val_hr_mae last improved (for patience).
         Needs the schedulers that `fit` creates."""
         state = {n: m.state_dict() for n, m in self._nets().items()}
         state.update(
@@ -197,6 +208,7 @@ class CycleGANTrainer:
             sched_G=self.sched_G.state_dict(), sched_D=self.sched_D.state_dict(),
             scaler_G=self.scaler_G.state_dict(), scaler_D=self.scaler_D.state_dict(),
             epoch=epoch, elapsed_hours=elapsed_hours, best_val=best_val, config=cfg.to_dict(),
+            since_best=since_best,
             rng_torch=torch.get_rng_state(), rng_numpy=np.random.get_state(),
             rng_python=random.getstate(),
             rng_cuda=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
@@ -204,7 +216,8 @@ class CycleGANTrainer:
         _atomic_save(state, Path(path))
 
     def load(self, path: Path) -> dict:
-        """Restore everything `save` wrote; return {epoch, elapsed_hours, best_val}."""
+        """Restore everything `save` wrote; return {epoch, elapsed_hours, best_val,
+        config, since_best}."""
         state = _load_ckpt(Path(path))
         for n, m in self._nets().items():
             m.load_state_dict(state[n])
@@ -219,11 +232,17 @@ class CycleGANTrainer:
         random.setstate(state["rng_python"])
         if state["rng_cuda"] is not None and torch.cuda.is_available():
             torch.cuda.set_rng_state_all(state["rng_cuda"])
-        return {k: state[k] for k in ("epoch", "elapsed_hours", "best_val", "config")}
+        meta = {k: state[k] for k in ("epoch", "elapsed_hours", "best_val", "config")}
+        meta["since_best"] = state.get("since_best", 0)
+        return meta
 
     def load_weights(self, path: Path) -> None:
-        """Load network weights only (fine-tuning); nets missing on either side are skipped."""
+        """Load network weights only (fine-tuning). Both generators are required;
+        discriminators missing on either side are skipped."""
         state = _load_ckpt(Path(path))
+        missing = [n for n in ("G_E", "G_P") if n not in state]
+        if missing:
+            raise KeyError(f"{path} holds no {missing} weights; cannot initialise from it")
         for n, m in self._nets().items():
             if n in state:
                 m.load_state_dict(state[n])
@@ -271,12 +290,16 @@ class CycleGANTrainer:
         ckpt_dir: Path,
         resume: bool,
         max_epochs_this_run: int | None = None,
+        on_epoch_end: Callable[[Path], None] | None = None,
     ) -> Path:
         """Train per `cfg`, checkpointing every epoch; return the path of best.pt.
 
         best.pt = lowest finite validation HR MAE of generated ECG. Stops once the
-        accumulated elapsed hours reach cfg.max_hours, or after max_epochs_this_run
-        epochs in this call (a simulated dying session).
+        accumulated elapsed hours reach cfg.max_hours, after cfg.patience epochs without
+        a better val_hr_mae, or after max_epochs_this_run epochs in this call (a
+        simulated dying session). Raises RuntimeError (after saving last.pt) if an
+        epoch-mean training loss is not finite. `on_epoch_end(ckpt_dir)` runs after
+        each epoch's checkpoint and log are written (e.g. to mirror them off-machine).
         """
         ckpt_dir = Path(ckpt_dir)
         last_p, best_p, log_p = ckpt_dir / "last.pt", ckpt_dir / "best.pt", ckpt_dir / "log.csv"
@@ -290,9 +313,7 @@ class CycleGANTrainer:
         if mismatched:
             raise ValueError(f"trainer differs from cfg in {mismatched}; build it with from_config")
 
-        train_ws = load_sets(cfg.train_sets, windows_dir, cfg.max_subjects_per_set)
-        if len(train_ws.ppg) == 0:
-            raise FileNotFoundError(f"no training windows for {cfg.train_sets} in {windows_dir}")
+        train_ws = load_sets(cfg.train_sets, windows_dir, cfg.max_subjects_per_set, cfg.seed)
         val_ws = load_sets(cfg.val_sets, windows_dir)
         ckpt_dir.mkdir(parents=True, exist_ok=True)
 
@@ -301,10 +322,11 @@ class CycleGANTrainer:
         self.sched_G = torch.optim.lr_scheduler.LambdaLR(self.opt_G, factor)
         self.sched_D = torch.optim.lr_scheduler.LambdaLR(self.opt_D, factor)
 
-        epoch, elapsed0, best_val = 0, 0.0, math.inf
+        epoch, elapsed0, best_val, since_best = 0, 0.0, math.inf, 0
         if resume and last_p.exists():
             meta = self.load(last_p)
             epoch, elapsed0, best_val = meta["epoch"], meta["elapsed_hours"], meta["best_val"]
+            since_best = meta["since_best"]
             now = cfg.to_dict()
             changed = sorted(k for k in now.keys() | meta["config"].keys()
                              if k != "max_hours" and now.get(k) != meta["config"].get(k))
@@ -331,7 +353,8 @@ class CycleGANTrainer:
         t0 = time.monotonic()
         elapsed, ran = elapsed0, 0
         ref_hr = None  # real-ECG val HR, computed once on the first epoch of this call
-        while epoch < cfg.epochs and elapsed < cfg.max_hours:
+        stopped_early = cfg.patience is not None and since_best >= cfg.patience
+        while epoch < cfg.epochs and elapsed < cfg.max_hours and not stopped_early:
             if max_epochs_this_run is not None and ran >= max_epochs_this_run:
                 break
             ds.set_epoch(epoch)
@@ -348,31 +371,50 @@ class CycleGANTrainer:
             self.sched_D.step()
             epoch += 1
             ran += 1
+            row = {k: sums[k] / max(steps, 1) for k in LOSS_KEYS}
+            diverged = sorted(k for k in LOSS_KEYS if not math.isfinite(row[k]))
 
-            if ref_hr is None:
-                ref_hr = self._ref_hr(val_ws)
-            val = self.validate(val_ws, cfg.batch_size, ref_hr)
-            improved = math.isfinite(val["mae"]) and val["mae"] < best_val
+            if diverged:  # no validation: a diverged generator's val MAE means nothing
+                val = {"mae": math.nan, "failure_rate": math.nan}
+                improved = False
+            else:
+                if ref_hr is None:
+                    ref_hr = self._ref_hr(val_ws)
+                val = self.validate(val_ws, cfg.batch_size, ref_hr)
+                improved = math.isfinite(val["mae"]) and val["mae"] < best_val
             if improved:
-                best_val = val["mae"]
+                best_val, since_best = val["mae"], 0
+            else:
+                since_best += 1
             elapsed = elapsed0 + (time.monotonic() - t0) / 3600
             if improved:  # best first: last.pt never records a best that wasn't saved
-                self.save(best_p, epoch, elapsed, best_val, cfg)
-            self.save(last_p, epoch, elapsed, best_val, cfg)
-            row = {k: sums[k] / max(steps, 1) for k in LOSS_KEYS}
+                self.save(best_p, epoch, elapsed, best_val, cfg, since_best)
+            self.save(last_p, epoch, elapsed, best_val, cfg, since_best)
             row.update(epoch=epoch, val_hr_mae=val["mae"], failure_rate=val["failure_rate"],
                        lr=lr, elapsed_hours=elapsed)
             _append_log(log_p, row)
+            if on_epoch_end is not None:
+                on_epoch_end(ckpt_dir)
+            if diverged:
+                raise RuntimeError(f"[{cfg.name}] training diverged in epoch {epoch}: epoch-mean "
+                                   f"{diverged} not finite ({ {k: row[k] for k in diverged} }); "
+                                   f"saved {last_p}, best.pt is untouched")
             print(f"[{cfg.name}] epoch {epoch}/{cfg.epochs} g={row['g_total']:.4f} "
                   f"d={row['d_total']:.4f} val_hr_mae={val['mae']:.3f} "
                   f"fail={val['failure_rate']:.3f} elapsed={elapsed:.3f}h"
                   f"{' (best)' if improved else ''}", flush=True)
+            if cfg.patience is not None and since_best >= cfg.patience:
+                stopped_early = True
+
+        if stopped_early:
+            print(f"[{cfg.name}] early stop: val_hr_mae not improved for {cfg.patience} "
+                  f"epochs (stopped after epoch {epoch})", flush=True)
 
         if epoch < cfg.epochs and elapsed >= cfg.max_hours:
             print(f"[{cfg.name}] time budget of {cfg.max_hours} h reached after epoch {epoch}",
                   flush=True)
         if not last_p.exists():  # no epoch ran in this call on a fresh start
-            self.save(last_p, epoch, elapsed, best_val, cfg)
+            self.save(last_p, epoch, elapsed, best_val, cfg, since_best)
         if not best_p.exists():
             warnings.warn("no epoch produced a finite val_hr_mae; saving best.pt = last.pt",
                           stacklevel=2)

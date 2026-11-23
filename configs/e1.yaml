@@ -1,4 +1,6 @@
 # E1: unpaired CycleGAN on hospital data (BIDMC + CapnoBase + PulseDB).
+# Every listed set must exist and be non-empty, or training stops with an error.
+# PulseDB fallback: if PulseDB is unavailable, REMOVE pulsedb_train and pulsedb_val below.
 name: e1
 train_sets: [bidmc_train, capno_train, pulsedb_train]
 val_sets: [bidmc_val, capno_val, pulsedb_val]
@@ -14,6 +16,7 @@ use_freq_disc: true
 augment_p: 0.0
 max_hours: 6.0
 amp: true
-max_subjects_per_set: null
+max_subjects_per_set: null  # N for all train sets, or {set_name: N}; seeded random choice
 num_workers: 2
 seed: 42
+patience: null  # stop after N epochs without a better val_hr_mae; null = run all epochs

@@ -1,6 +1,7 @@
 import csv
-import warnings
 import dataclasses
+import importlib.util
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,9 @@ from ppg2ecg.trainer import CycleGANTrainer
 from ppg2ecg.windows import WindowSet
 
 REPO = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("train_script", REPO / "scripts" / "train.py")
+train_script = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(train_script)
 
 
 def _scale(x):
@@ -162,18 +166,165 @@ def test_all_nan_val_saves_last_as_best_with_warning(wdir, tmp_path, monkeypatch
     assert _load(best)["epoch"] == 1
 
 
-def test_missing_set_skipped_with_warning_and_no_train_set_raises(wdir, tmp_path):
-    c = cfg(epochs=1, train_sets=["bidmc_train", "pulsedb_train"])
-    with pytest.warns(UserWarning, match="pulsedb_train"):
+@pytest.mark.parametrize("kw", [{"train_sets": ["bidmc_train", "pulsedb_train"]},
+                                {"val_sets": ["bidmc_val", "pulsedb_val"]}])
+def test_missing_train_or_val_set_raises(wdir, tmp_path, kw):
+    c = cfg(epochs=1, **kw)
+    with pytest.raises(FileNotFoundError, match="pulsedb_"):
         _trainer(c).fit(c, wdir, tmp_path / "c", resume=False)
-    c = cfg(epochs=1, train_sets=["pulsedb_train"])
-    with pytest.raises(FileNotFoundError), pytest.warns(UserWarning, match="pulsedb_train"):
-        _trainer(c).fit(c, wdir, tmp_path / "d", resume=False)
+    assert not (tmp_path / "c" / "last.pt").exists()
 
 
-def test_max_subjects_per_set_keeps_first_sorted_subjects(wdir):
-    ws = trainer_mod.load_sets(["bidmc_train"], wdir, max_subjects_per_set=1)
-    assert set(ws.subject) == {"s0"} and len(ws.ppg) == 20
+def test_empty_set_file_raises(wdir, tmp_path):
+    ws = WindowSet.load(wdir / "bidmc_val.npz")
+    ws.select(np.zeros(len(ws.ppg), dtype=bool)).save(wdir / "empty_val.npz")
+    with pytest.raises(ValueError, match="empty_val.*0 windows"):
+        trainer_mod.load_sets(["bidmc_val", "empty_val"], wdir)
+
+
+def _subjects_windowset(n_subjects: int) -> WindowSet:
+    ws = _windowset(1, 2, 65)
+    parts = []
+    for s in range(n_subjects):
+        q = ws.select(np.ones(2, dtype=bool))
+        q.subject = np.full(2, f"s{s:02d}")
+        parts.append(q)
+    return WindowSet.concat(parts)
+
+
+def test_max_subjects_per_set_is_seeded_random_choice(tmp_path):
+    _subjects_windowset(12).save(tmp_path / "a_train.npz")
+    _subjects_windowset(12).save(tmp_path / "b_train.npz")
+    pick = lambda n, seed: sorted(set(trainer_mod.load_sets(  # noqa: E731
+        ["a_train"], tmp_path, n, seed=seed).subject))
+    assert len(pick(3, 42)) == 3
+    assert pick(3, 42) == pick(3, 42)
+    assert pick(3, 42) != pick(3, 7)  # depends on the seed
+    assert any(pick(3, s) != ["s00", "s01", "s02"] for s in range(10))  # not the first N
+    assert len(pick(50, 42)) == 12  # N >= available keeps all
+    # dict form: only the named sets are capped
+    ws = trainer_mod.load_sets(["a_train", "b_train"], tmp_path, {"a_train": 2}, seed=42)
+    a = set(ws.subject[: 2 * 2])
+    assert len(a) == 2 and len(ws.subject) == 2 * 2 + 12 * 2
+
+
+@pytest.mark.parametrize("value, match", [
+    (0, "max_subjects_per_set"), ({"a_train": 0}, "max_subjects_per_set"),
+    ({"zz_train": 2}, "zz_train"), (2.5, "max_subjects_per_set"),
+])
+def test_max_subjects_per_set_validation(value, match):
+    with pytest.raises(ValueError, match=match):
+        cfg(train_sets=["a_train"], max_subjects_per_set=value)
+    assert cfg(train_sets=["a_train"], max_subjects_per_set={"a_train": 3}).max_subjects_per_set
+
+
+def test_max_subjects_dict_from_yaml(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("name: x\ntrain_sets: [a_train, b_train]\nval_sets: [a_val]\n"
+                 "max_subjects_per_set: {a_train: 5}\n")
+    assert ExperimentConfig.from_yaml(p).max_subjects_per_set == {"a_train": 5}
+
+
+def test_load_weights_requires_both_generators(wdir, tmp_path):
+    c = cfg(epochs=1)
+    _trainer(c).fit(c, wdir, tmp_path / "src", resume=False)
+    state = _load(tmp_path / "src" / "last.pt")
+    for gone in ("G_E", "G_P"):
+        bad = {k: v for k, v in state.items() if k != gone}
+        torch.save(bad, tmp_path / "bad.pt")
+        with pytest.raises(KeyError, match=gone):
+            _trainer(c).load_weights(tmp_path / "bad.pt")
+    no_disc = {k: v for k, v in state.items() if not k.startswith("D_")}
+    torch.save(no_disc, tmp_path / "gens.pt")
+    _trainer(c).load_weights(tmp_path / "gens.pt")  # discriminators may be missing
+
+
+def test_on_epoch_end_called_after_each_save(wdir, tmp_path):
+    seen = []
+    c = cfg(epochs=2)
+    ck = tmp_path / "c"
+    _trainer(c).fit(c, wdir, ck, resume=False,
+                    on_epoch_end=lambda d: seen.append((d, _load(d / "last.pt")["epoch"],
+                                                        _log_epochs(d)[-1])))
+    assert seen == [(ck, 1, 1), (ck, 2, 2)]
+
+
+def test_non_finite_loss_saves_last_then_raises(wdir, tmp_path):
+    c = cfg(epochs=3)
+    t = _trainer(c)
+    real = t.train_step
+    t.train_step = lambda *a, **k: {**real(*a, **k), "g_total": float("nan")}
+    seen = []
+    with pytest.raises(RuntimeError, match="not finite"):
+        t.fit(c, wdir, tmp_path / "c", resume=False, on_epoch_end=seen.append)
+    assert _load(tmp_path / "c" / "last.pt")["epoch"] == 1
+    assert seen == [tmp_path / "c"]  # mirrored before raising
+
+
+def test_patience_stops_when_val_stops_improving(wdir, tmp_path, monkeypatch):
+    seq = iter([5.0, 6.0, 7.0, 4.0, 3.0])
+    monkeypatch.setattr(trainer_mod, "hr_mae",
+                        lambda *a, **k: {"mae": next(seq), "failure_rate": 0.0, "n": 1})
+    c = cfg(epochs=5, patience=2)
+    _trainer(c).fit(c, wdir, tmp_path / "c", resume=False)
+    assert _log_epochs(tmp_path / "c") == [1, 2, 3]
+    assert _load(tmp_path / "c" / "best.pt")["epoch"] == 1
+
+
+def test_patience_counter_survives_resume(wdir, tmp_path, monkeypatch):
+    seq = iter([5.0, 6.0, 7.0, 4.0])
+    monkeypatch.setattr(trainer_mod, "hr_mae",
+                        lambda *a, **k: {"mae": next(seq), "failure_rate": 0.0, "n": 1})
+    c = cfg(epochs=4, patience=2)
+    _trainer(c).fit(c, wdir, tmp_path / "c", resume=False, max_epochs_this_run=2)
+    _trainer(c).fit(c, wdir, tmp_path / "c", resume=True)
+    assert _log_epochs(tmp_path / "c") == [1, 2, 3]
+
+
+def test_patience_validation():
+    with pytest.raises(ValueError, match="patience"):
+        cfg(patience=0)
+
+
+# ---------------------------------------------------------------- scripts/train.py
+def _write_cfg(path, epochs):
+    path.write_text(f"name: s\ntrain_sets: [bidmc_train]\nval_sets: [bidmc_val]\n"
+                    f"epochs: {epochs}\ndecay_start_epoch: 0\nbatch_size: 8\n"
+                    f"width_mult: 0.125\namp: false\nnum_workers: 0\n")
+    return path
+
+
+def test_train_script_mirrors_checkpoints(wdir, tmp_path):
+    yml = _write_cfg(tmp_path / "c.yaml", 2)
+    ck, mirror = tmp_path / "ck", tmp_path / "drive"
+    train_script.main([str(yml), "--windows", str(wdir), "--ckpt", str(ck),
+                       "--mirror", str(mirror)])
+    for name in ("last.pt", "best.pt", "log.csv"):
+        assert (mirror / name).read_bytes() == (ck / name).read_bytes()
+    assert not list(mirror.glob("*.tmp"))
+
+
+def test_train_script_resume_restores_from_mirror(wdir, tmp_path):
+    ck, mirror = tmp_path / "ck", tmp_path / "drive"
+    train_script.main([str(_write_cfg(tmp_path / "c1.yaml", 1)), "--windows", str(wdir),
+                       "--ckpt", str(ck), "--mirror", str(mirror)])
+    fresh = tmp_path / "new_session"  # the dead session's local disk is gone
+    with pytest.warns(UserWarning, match="epochs"):
+        train_script.main([str(_write_cfg(tmp_path / "c2.yaml", 2)), "--windows", str(wdir),
+                           "--ckpt", str(fresh), "--mirror", str(mirror), "--resume"])
+    assert _log_epochs(fresh) == [1, 2]
+    assert _load(fresh / "last.pt")["epoch"] == 2
+    assert _load(mirror / "last.pt")["epoch"] == 2
+
+
+def test_train_script_init_from_overrides_config(wdir, tmp_path):
+    c = cfg(epochs=1)
+    _trainer(c).fit(c, wdir, tmp_path / "src", resume=False)
+    yml = _write_cfg(tmp_path / "c.yaml", 1)
+    train_script.main([str(yml), "--windows", str(wdir), "--ckpt", str(tmp_path / "ft"),
+                       "--init-from", str(tmp_path / "src" / "last.pt")])
+    assert _load(tmp_path / "ft" / "last.pt")["config"]["init_from"] == str(
+        tmp_path / "src" / "last.pt")
 
 
 def test_from_yaml_parses_nested_loss_and_rejects_unknown(tmp_path):
