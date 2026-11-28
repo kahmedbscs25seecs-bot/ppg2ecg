@@ -527,7 +527,11 @@ If you see one of these, the code is protecting you. Don't "work around" it.
 2. **Google account with Drive:** about 15 GB free is enough. Create a folder `ppg2ecg/` in Drive. All checkpoints get mirrored here.
 3. **Kaggle account:** verify your phone number to unlock GPUs (about 30 GPU-hours per week per account). **Both of you need one**, which gives about 60 GPU-hours per week in total.
 4. **Colab:** use it as a backup GPU. It mounts Google Drive easily.
-5. **No GitHub token is needed while the repo is public.** If you make it private again before the final run, you will need a read-only fine-grained token (*GitHub → Settings → Developer settings → Personal access tokens*), stored as a Kaggle/Colab **Secret** named `GITHUB_TOKEN` and cloned with `https://{tok}@github.com/...`. Never paste a token into a notebook cell or commit it.
+5. **Kaggle API key (Person A only, needed for PulseDB):** PulseDB is hosted on Kaggle, and a script can only download from Kaggle if it proves who you are, just like the GitHub token idea.
+   - On kaggle.com: click your profile picture → *Settings* → *API* → **Create New Token**. It shows (or downloads as `kaggle.json`) a **username** and a **key**.
+   - In Colab, open the key icon (Secrets) in the left sidebar and add two secrets: `KAGGLE_USERNAME` and `KAGGLE_KEY`, with "Notebook access" switched on. (If Kaggle gives you a single new-style token instead, store it as `KAGGLE_API_TOKEN`.)
+   - Treat the key like a password: never paste it into a cell or commit it.
+6. **No GitHub token is needed while the repo is public.** If you make it private again before the final run, you will need a read-only fine-grained token (*GitHub → Settings → Developer settings → Personal access tokens*), stored as a Kaggle/Colab **Secret** named `GITHUB_TOKEN` and cloned with `https://{tok}@github.com/...`. Never paste a token into a notebook cell or commit it.
 
 **Standard first cell for every Colab notebook:**
 
@@ -537,49 +541,70 @@ drive.mount('/content/drive')
 !git clone https://github.com/kahmedbscs25seecs-bot/ppg2ecg.git
 %cd ppg2ecg
 !pip install -q -e .
-!python -m pytest -q          # should print "185 passed"; takes ~4 min, so only on the first run of a new environment
+!python -m pytest -q          # should print "192 passed"; takes ~4 min, so only on the first run of a new environment
 ```
 
 On Kaggle, use the same `git clone` line. Turn on *Settings → Accelerator → GPU* and *Internet → On*.
 
 ## C1. Download the datasets (Person A, days 1–2)
 
-Put everything in one raw folder, **`/content/drive/MyDrive/ppg2ecg/raw/`**, with exactly these subfolder names. The code looks for them by name.
+**One script does all of it:** `scripts/download_data.py`. It downloads each dataset from its official source, puts the files in exactly the folder layout our loaders expect, and skips anything already downloaded (so if Colab disconnects, just run it again).
 
-| Subfolder | Dataset | Where to get it | What to put inside |
-|---|---|---|---|
-| `PPG_FieldStudy/` | PPG-DaLiA | UCI ML Repository, dataset #495 (search "PPG-DaLiA") | The folders `S1/` … `S15/`, each containing `S#.pkl` |
-| `WESAD/` | WESAD | The official WESAD page (search "WESAD dataset Schmidt") | Folders `S2/` … `S17/` (no S1, S12), each with `S#.pkl` and `S#_readme.txt` |
-| `bidmc/` | BIDMC | PhysioNet, "BIDMC PPG and Respiration Dataset" | The `bidmc01.hea`, `bidmc01.dat`, … files, **plus** age files (see below) |
-| `capnobase/` | CapnoBase TBME RR benchmark | capnobase.org ("IEEE TBME benchmark") | The 42 `*_8min.mat` files, directly in this folder |
-| `pulsedb/` | PulseDB | The PulseDB GitHub page (search "PulseDB MIMIC VitalDB") | The "Subset" `.mat` files. Start with **one** file to verify (C2) |
+**Where to put the raw data.** All five datasets need about 8–10 GB once unzipped. Check your free Drive space first:
+- **≥ 12 GB free:** use `/content/drive/MyDrive/ppg2ecg/raw`. It survives between sessions, so C3 can be re-run any time.
+- **Less:** use `/content/raw` (Colab's own disk, ~70 GB, wiped when the session ends). Then do C2 and C3 **in the same session**. Only the small prepared windows (C3) need to go to Drive.
+
+**The Colab cell** (after the standard first cell from C0):
+
+```python
+import os
+from google.colab import userdata
+os.environ['KAGGLE_USERNAME'] = userdata.get('KAGGLE_USERNAME')   # secrets from C0 step 5
+os.environ['KAGGLE_KEY'] = userdata.get('KAGGLE_KEY')
+RAW = '/content/drive/MyDrive/ppg2ecg/raw'                        # or '/content/raw', see above
+!python scripts/download_data.py --raw {RAW}
+```
+
+It takes roughly 15–40 minutes, mostly DaLiA and WESAD. The last lines should be `done: ...` for each dataset and `All requested datasets are in place.` If one fails, re-run with `--only <name>`.
+
+**What it fetches and why, dataset by dataset:**
+
+| Folder | Dataset | Official source | What lands there | Role in the project |
+|---|---|---|---|---|
+| `bidmc/` | BIDMC | PhysioNet, *BIDMC PPG and Respiration* | 53 ICU patients: `bidmcNN.hea` + `.dat` (8 min of finger PPG + ECG lead II at 125 Hz) and `bidmcNN_Fix.txt` (age, sex) | Hospital pretraining. Mostly older ICU patients |
+| `capnobase/` | CapnoBase | Borealis Dataverse, *IEEE TBME Respiratory Rate Benchmark* | 42 `*_8min.mat` files (finger PPG + ECG at 300 Hz) | Hospital pretraining. Includes **children** (e.g. record 0009 is a 4-year-old), so it widens the age range |
+| `PPG_FieldStudy/` | PPG-DaLiA | Univ. Siegen (authors), 2.9 GB zip | `S1/S1.pkl` … `S15/S15.pkl`: 2.5 h per person of **wrist** PPG (Empatica E4, 64 Hz) + chest ECG (700 Hz) + activity labels | Wrist adaptation and the hard-bar test. Daily life: sitting, stairs, cycling, driving… |
+| `WESAD/` | WESAD | Univ. Siegen (authors), 2.3 GB zip | `S2/S2.pkl` … `S17/S17.pkl` (no S1, S12) + `S#_readme.txt` (age) | Second wrist dataset, same watch, lab stress study. Mostly sitting, so lower motion |
+| `pulsedb/` | PulseDB (VitalDB part) | Kaggle, *PulseDB Supplementary Subsets* | One or more `VitalDB_*_Subset.mat` files of 10-s segments (ECG, PPG, blood pressure at 125 Hz) | The **big** hospital set: thousands of surgical patients, many ages |
+
+Notes on what the script does for you:
+- **DaLiA and WESAD:** it extracts only `S#.pkl` (and WESAD's `S#_readme.txt`) and deletes the zip, skipping gigabytes of raw files we never read. Add `--keep-zips` to keep the zips.
+- **BIDMC ages:** PhysioNet names the age files `bidmc_csv/bidmc_01_Fix.txt`, but our loader looks for `bidmc01_Fix.txt` next to `bidmc01.hea`. The script saves them under the loader's name, so no manual fix is needed.
+- **PulseDB, why Kaggle:** PulseDB's own GitHub page doesn't offer ready-made subset files; you'd have to download ~100 GB of raw segments and run a MATLAB script. The authors published ready VitalDB subsets on Kaggle instead. That means only VitalDB (surgical patients), not the MIMIC ICU half, which is fine for us: BIDMC already gives ICU patients.
+- **PulseDB, which file:** by default the script downloads only `VitalDB_AAMI_Test_Subset.mat` (20 MB), just enough for the format check in C2. **After C2 passes**, fetch the big training file (13.8 GB, a few minutes Kaggle→Colab):
+  ```python
+  !python scripts/download_data.py --raw {RAW} --only pulsedb --pulsedb-files VitalDB_Train_Subset.mat
+  ```
+  If Drive doesn't have room for it, put `pulsedb/` on `/content/raw` instead. The loader only reads 20 segments from each of up to 800 patients, so it never loads all 13.8 GB into memory. Then delete the 20 MB test file from `pulsedb/` before C3, so the two files' patients aren't mixed.
 
 **Licences (cite all of them in the report):**
-- DaLiA: CC BY 4.0.
-- WESAD: academic and non-commercial use only.
+- DaLiA: CC BY 4.0 on UCI; the authors' page asks for scientific, non-commercial use with credit.
+- WESAD: scientific, non-commercial use with credit.
 - BIDMC: ODC-BY (from PhysioNet).
-- PulseDB and CardioGAN's code: non-commercial.
+- CapnoBase: cite capnobase.org and the IEEE TBME 2013 paper (Karlen et al.).
+- PulseDB VitalDB subsets: CC BY-NC-SA 4.0. CardioGAN's code: non-commercial.
 
 A course project is fine under all of them. **The licences cover the data, which is why data is never committed to the repo** (code can be public, datasets must not be re-shared).
 
-**BIDMC age files.**
-- PhysioNet ships ages in files named like `bidmc_csv/bidmc_01_Fix.txt`. Our loader looks for `bidmc01_Fix.txt` **next to** `bidmc01.hea`.
-- If the names don't match, ages become "unknown": nothing crashes, but the age breakdown loses BIDMC.
-- After downloading, run this once in a notebook:
+**Check it worked** (counts should be 53, 42, 15, 15 and ≥ 1):
 
 ```python
-import re, shutil, pathlib
-root = pathlib.Path('/content/drive/MyDrive/ppg2ecg/raw/bidmc')
-for f in root.rglob('bidmc_*_Fix.txt'):
-    n = re.search(r'bidmc_(\d+)_Fix', f.name).group(1)
-    shutil.copy(f, root / f'bidmc{n}_Fix.txt')
-print(len(list(root.glob('bidmc*_Fix.txt'))), 'age files')   # expect 53
+from pathlib import Path
+r = Path(RAW)
+print(len(list((r/'bidmc').glob('bidmc*.hea'))), len(list((r/'capnobase').glob('*_8min.mat'))),
+      len(list((r/'PPG_FieldStudy').glob('S*/S*.pkl'))), len(list((r/'WESAD').glob('S*/S*.pkl'))),
+      len(list((r/'pulsedb').glob('*.mat'))))
 ```
-
-**Size warnings:**
-- WESAD is about 2 GB zipped, and DaLiA about 1 GB.
-- PulseDB is tens of GB, so download only the subset files you need.
-- Unzip inside Colab (`!unzip -q file.zip -d target/`) rather than on your PC.
 
 ## C2. Verify the two unverified file formats (Person A, day 2, ~1 hour)
 
