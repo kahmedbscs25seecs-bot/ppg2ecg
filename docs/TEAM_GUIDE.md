@@ -571,8 +571,8 @@ It takes roughly 15–40 minutes, mostly DaLiA and WESAD. The last lines should 
 
 | Folder | Dataset | Official source | What lands there | Role in the project |
 |---|---|---|---|---|
-| `bidmc/` | BIDMC | PhysioNet, *BIDMC PPG and Respiration* | 53 ICU patients: `bidmcNN.hea` + `.dat` (8 min of finger PPG + ECG lead II at 125 Hz) and `bidmcNN_Fix.txt` (age, sex) | Hospital pretraining. Mostly older ICU patients |
-| `capnobase/` | CapnoBase | Borealis Dataverse, *IEEE TBME Respiratory Rate Benchmark* | 42 `*_8min.mat` files (finger PPG + ECG at 300 Hz) | Hospital pretraining. Includes **children** (e.g. record 0009 is a 4-year-old), so it widens the age range |
+| `bidmc/` | BIDMC | PhysioNet, *BIDMC PPG and Respiration* | 53 ICU patients aged 19–90: `bidmcNN.hea` + `.dat` (8 min of finger PPG + ECG lead II at 125 Hz) and `bidmcNN_Fix.txt` (age, sex) | Hospital pretraining. Mostly older ICU patients |
+| `capnobase/` | CapnoBase | Borealis Dataverse, *IEEE TBME Respiratory Rate Benchmark* | 42 `*_8min.mat` files (finger PPG + ECG at 300 Hz) | Hospital pretraining. Ages **1 to 63** (many children), so it widens the age range a lot |
 | `PPG_FieldStudy/` | PPG-DaLiA | Univ. Siegen (authors), 2.9 GB zip | `S1/S1.pkl` … `S15/S15.pkl`: 2.5 h per person of **wrist** PPG (Empatica E4, 64 Hz) + chest ECG (700 Hz) + activity labels | Wrist adaptation and the hard-bar test. Daily life: sitting, stairs, cycling, driving… |
 | `WESAD/` | WESAD | Univ. Siegen (authors), 2.3 GB zip | `S2/S2.pkl` … `S17/S17.pkl` (no S1, S12) + `S#_readme.txt` (age) | Second wrist dataset, same watch, lab stress study. Mostly sitting, so lower motion |
 | `pulsedb/` | PulseDB (VitalDB part) | Kaggle, *PulseDB Supplementary Subsets* | One or more `VitalDB_*_Subset.mat` files of 10-s segments (ECG, PPG, blood pressure at 125 Hz) | The **big** hospital set: thousands of surgical patients, many ages |
