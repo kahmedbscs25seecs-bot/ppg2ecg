@@ -560,7 +560,7 @@ Put everything in one raw folder, **`/content/drive/MyDrive/ppg2ecg/raw/`**, wit
 - BIDMC: ODC-BY (from PhysioNet).
 - PulseDB and CardioGAN's code: non-commercial.
 
-A course project is fine under all of them. **That is why the repo must stay private, and why data is never committed.**
+A course project is fine under all of them. **The licences cover the data, which is why data is never committed to the repo** (code can be public, datasets must not be re-shared).
 
 **BIDMC age files.**
 - PhysioNet ships ages in files named like `bidmc_csv/bidmc_01_Fix.txt`. Our loader looks for `bidmc01_Fix.txt` **next to** `bidmc01.hea`.
