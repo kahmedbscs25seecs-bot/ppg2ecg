@@ -523,28 +523,24 @@ If you see one of these, the code is protecting you. Don't "work around" it.
 
 ## C0. Accounts and one-time setup (both, day 1, ~1 hour)
 
-1. **GitHub:** the private repo `kahmedbscs25seecs-bot/ppg2ecg`. Add your partner as a collaborator under *Settings → Collaborators*.
+1. **GitHub:** the repo `kahmedbscs25seecs-bot/ppg2ecg`. It is **public while we work** (so Kaggle/Colab can clone it with no token) and gets switched back to private when the project is finished (*Settings → General → Danger Zone → Change visibility*). Add your partner as a collaborator under *Settings → Collaborators* so they can push. Never commit datasets, checkpoints or keys to it.
 2. **Google account with Drive:** about 15 GB free is enough. Create a folder `ppg2ecg/` in Drive. All checkpoints get mirrored here.
 3. **Kaggle account:** verify your phone number to unlock GPUs (about 30 GPU-hours per week per account). **Both of you need one**, which gives about 60 GPU-hours per week in total.
 4. **Colab:** use it as a backup GPU. It mounts Google Drive easily.
-5. **A GitHub token for cloning the private repo on Kaggle/Colab:**
-   - On GitHub: *Settings → Developer settings → Personal access tokens → Fine-grained*, read-only access to `ppg2ecg`.
-   - Store it as a **Kaggle Secret** (*Add-ons → Secrets*) named `GITHUB_TOKEN`, and as a **Colab Secret** (the key icon in the sidebar).
-   - **Never paste the token into a notebook cell or commit it.**
+5. **No GitHub token is needed while the repo is public.** If you make it private again before the final run, you will need a read-only fine-grained token (*GitHub → Settings → Developer settings → Personal access tokens*), stored as a Kaggle/Colab **Secret** named `GITHUB_TOKEN` and cloned with `https://{tok}@github.com/...`. Never paste a token into a notebook cell or commit it.
 
 **Standard first cell for every Colab notebook:**
 
 ```python
-from google.colab import drive, userdata
+from google.colab import drive
 drive.mount('/content/drive')
-tok = userdata.get('GITHUB_TOKEN')
-!git clone https://{tok}@github.com/kahmedbscs25seecs-bot/ppg2ecg.git
+!git clone https://github.com/kahmedbscs25seecs-bot/ppg2ecg.git
 %cd ppg2ecg
 !pip install -q -e .
 !python -m pytest -q          # should print "185 passed"; takes ~4 min, so only on the first run of a new environment
 ```
 
-On Kaggle, the token comes from `from kaggle_secrets import UserSecretsClient; tok = UserSecretsClient().get_secret("GITHUB_TOKEN")`. Turn on *Settings → Accelerator → GPU* and *Internet → On*.
+On Kaggle, use the same `git clone` line. Turn on *Settings → Accelerator → GPU* and *Internet → On*.
 
 ## C1. Download the datasets (Person A, days 1–2)
 
