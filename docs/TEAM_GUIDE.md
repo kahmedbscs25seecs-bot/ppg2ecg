@@ -528,8 +528,8 @@ If you see one of these, the code is protecting you. Don't "work around" it.
 3. **Kaggle account:** verify your phone number to unlock GPUs (about 30 GPU-hours per week per account). **Both of you need one**, which gives about 60 GPU-hours per week in total.
 4. **Colab:** use it as a backup GPU. It mounts Google Drive easily.
 5. **Kaggle API key (Person A only, needed for PulseDB):** PulseDB is hosted on Kaggle, and a script can only download from Kaggle if it proves who you are, just like the GitHub token idea.
-   - On kaggle.com: click your profile picture → *Settings* → *API* → **Create New Token**. It shows (or downloads as `kaggle.json`) a **username** and a **key**.
-   - In Colab, open the key icon (Secrets) in the left sidebar and add two secrets: `KAGGLE_USERNAME` and `KAGGLE_KEY`, with "Notebook access" switched on. (If Kaggle gives you a single new-style token instead, store it as `KAGGLE_API_TOKEN`.)
+   - On kaggle.com: click your profile picture → *Settings* → *API* → **Generate New Token**. Kaggle shows one token starting with `KGAT_` (shown only once, so copy it).
+   - In Colab, open the key icon (Secrets) in the left sidebar and add a secret named `KAGGLE_API_TOKEN` with the token as its value, "Notebook access" switched on. (Older accounts with a username + key pair: add `KAGGLE_USERNAME` and `KAGGLE_KEY` instead.)
    - Treat the key like a password: never paste it into a cell or commit it.
 6. **No GitHub token is needed while the repo is public.** If you make it private again before the final run, you will need a read-only fine-grained token (*GitHub → Settings → Developer settings → Personal access tokens*), stored as a Kaggle/Colab **Secret** named `GITHUB_TOKEN` and cloned with `https://{tok}@github.com/...`. Never paste a token into a notebook cell or commit it.
 
@@ -561,8 +561,7 @@ On Kaggle, use the same `git clone` line. Turn on *Settings → Accelerator → 
 ```python
 import os
 from google.colab import userdata
-os.environ['KAGGLE_USERNAME'] = userdata.get('KAGGLE_USERNAME')   # secrets from C0 step 5
-os.environ['KAGGLE_KEY'] = userdata.get('KAGGLE_KEY')
+os.environ['KAGGLE_API_TOKEN'] = userdata.get('KAGGLE_API_TOKEN')   # secret from C0 step 5
 RAW = '/content/drive/MyDrive/ppg2ecg/raw'                        # or '/content/raw', see above
 !python scripts/download_data.py --raw {RAW}
 ```
