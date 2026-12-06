@@ -99,3 +99,37 @@ Blue = PPG (model input), red = ECG (target), after filtering, alignment and sca
 - WESAD *stress*: the PPG almost loses the pulse while the ECG is fine.
 
 These are good to show when asked "where will your model fail?".
+
+### Table 3 · Wrist motion by activity, DaLiA training people (Step 10)
+
+`mean_motion` = how much the wrist accelerometer shook during a window (standard deviation of acceleration magnitude, in g). Sorted from calmest to most active.
+
+| Activity | Windows | Mean motion |
+|---|---:|---:|
+| sitting | 1,685 | 0.010 |
+| working (at a desk) | 3,022 | 0.030 |
+| lunch | 5,202 | 0.055 |
+| driving | 2,552 | 0.097 |
+| transient (between activities) | 6,570 | 0.185 |
+| table soccer | 838 | 0.195 |
+| walking | 1,714 | 0.253 |
+| stairs | 1,253 | 0.275 |
+| cycling | 1,333 | 0.282 |
+
+![Motion by activity](figures/c3_dalia_motion_by_activity.png)
+
+**Talking point:** cycling shakes the wrist about **28× more** than sitting. In the final evaluation (`by_activity.csv`), we expect heart-rate error from the wrist PPG to grow down this table. The key question is whether our generated ECG grows *less*. "Sitting" is the fair comparison with hospital data, because it removes motion and leaves only the sensor and population differences.
+
+### The split (Step 11)
+
+Committed as [`splits/splits.json`](../splits/splits.json); it must never change. Checked: no person appears in more than one split.
+
+| Dataset | Train | Val | Test |
+|---|---:|---:|---:|
+| BIDMC | 43 | 5 | 5 |
+| CapnoBase | 34 | 4 | 4 |
+| PulseDB | 640 | 80 | 80 |
+| DaLiA | 10 | 2 | 3 |
+| WESAD | 10 | 2 | 3 |
+
+Wrist test people: DaLiA S2, S4, S15; WESAD S2, S4, S17. (DaLiA and WESAD are separate studies, so DaLiA's "S2" and WESAD's "S2" are different people.)
