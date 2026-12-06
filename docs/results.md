@@ -82,3 +82,20 @@ No `nan` or `flat` windows occurred in any dataset.
 
 - `pulsedb_test` lists a minimum age of **0**. It may be a real infant in VitalDB, or a missing age stored as 0. Before quoting an age range, check: `w = WindowSet.load('.../pulsedb_test.npz'); print(sorted(set(w.age))[:5])`.
 - `splits.json` still needs to be committed to the repo (`splits/splits.json`) as the permanent record of who is in which split.
+
+### Figure · Prepared windows, hospital vs wrist (Step 9)
+
+Blue = PPG (model input), red = ECG (target), after filtering, alignment and scaling. Each panel is one 4-second window.
+
+![Hospital vs wrist windows](figures/c3_windows_hospital_vs_wrist.png)
+
+**Main slide figure.** Top two (hospital: PulseDB age 78, BIDMC age 37): one smooth PPG pulse per ECG spike, lined up. The BIDMC panel shows the alignment working almost perfectly. Bottom two (wrist: DaLiA *walking*, WESAD): the ECG is still clean, but the PPG has extra bumps from movement that don't match any heartbeat. **This is the problem the project solves in one picture.**
+
+![Harder cases](figures/c3_windows_hard_cases.png)
+
+**Backup / "limitations" figure.**
+- PulseDB age 79: mostly regular, but one beat's ECG has a different shape. That's real heart irregularity, which the model will find hard to reproduce from the PPG alone.
+- BIDMC age 86: irregular beat spacing and a weak, wandering PPG. Elderly ICU patients often have arrhythmias.
+- WESAD *stress*: the PPG almost loses the pulse while the ECG is fine.
+
+These are good to show when asked "where will your model fail?".
