@@ -11,7 +11,8 @@ import numpy as np
 
 from ppg2ecg.records import Record
 
-# VERIFY against a real PulseDB file (plan Task 5 Step 1)
+# Verified 2026-12 against VitalDB_AAMI_Test_Subset.mat (Kaggle "PulseDB Supplementary Subsets"):
+# Subset/Signals (1250, 3, N) float64, Subset/Subject (1, N) MATLAB cellstr refs, Subset/Age (1, N).
 GROUP = "Subset"
 SIGNALS_KEY = "Signals"  # [N, 3, 1250], or [1250, 3, N] as h5py may present it
 SUBJECT_KEY = "Subject"
@@ -25,16 +26,28 @@ FS = 125.0
 AGE_GROUP_EDGES = (40.0, 65.0)  # groups: <40, 40-65, 65+
 
 
+def _matlab_string(f: h5py.File, ref) -> str:
+    """One MATLAB char array stored behind an HDF5 object reference.
+
+    MATLAB v7.3 saves a cell array of strings as a list of references into the hidden
+    '#refs#' group; each target holds the characters as uint16 codes, e.g. (9, 1).
+    """
+    codes = np.asarray(f[ref][()]).reshape(-1)
+    return "".join(chr(int(c)) for c in codes)
+
+
 def _decode_subjects(ds: h5py.Dataset) -> list[str]:
     """Per-segment subject IDs as str.
 
-    Supported: 1-D byte/str arrays, 1-D numeric arrays, and 2-D arrays with one
-    singleton dimension (squeezed). Anything else is rejected until the real
-    layout has been verified.
+    Supported: 1-D byte/str arrays, 1-D numeric arrays, MATLAB cell arrays of strings
+    (object references, as in the real PulseDB VitalDB subset files), and 2-D arrays
+    with one singleton dimension (squeezed). Anything else is rejected.
     """
     raw = ds[()]
     if raw.ndim == 2 and 1 in raw.shape:
         raw = raw.reshape(-1)
+    if raw.ndim == 1 and raw.dtype.kind == "O" and len(raw) and isinstance(raw[0], h5py.Reference):
+        return [_matlab_string(ds.file, ref) for ref in raw]
     if raw.ndim == 1 and raw.dtype.kind in "SU":
         return [x.decode() if isinstance(x, bytes) else str(x) for x in raw]
     if raw.ndim == 1 and raw.dtype.kind in "iuf":

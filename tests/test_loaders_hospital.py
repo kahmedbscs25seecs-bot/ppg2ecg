@@ -187,6 +187,39 @@ def test_pulsedb_supported_subject_layouts(tmp_path, subject):
     assert len({r.subject_id for r in recs}) == 2
 
 
+def _write_matlab_cellstr_pulsedb(path, ids, ages, transposed=True):
+    """Mimic the real VitalDB subset file: Subject is a (1, N) array of object references
+    into '#refs#', each pointing at the ID's characters as uint16 (len, 1); Signals is
+    (1250, 3, N); Age is (1, N)."""
+    with h5py.File(path, "w") as f:
+        refs_grp = f.create_group("#refs#")
+        refs = []
+        for k, sid in enumerate(ids):
+            d = refs_grp.create_dataset(f"r{k}", data=np.array([[ord(c)] for c in sid], dtype=np.uint16))
+            refs.append(d.ref)
+        g = f.create_group("Subset")
+        sub = g.create_dataset("Subject", (1, len(ids)), dtype=h5py.ref_dtype)
+        sub[0, :] = refs
+        n = len(ids)
+        sigs = np.random.default_rng(0).normal(size=(n, 3, 1250))
+        g["Signals"] = sigs.transpose(2, 1, 0) if transposed else sigs
+        g["Age"] = np.asarray(ages, dtype=float).reshape(1, -1)
+    return sigs
+
+
+def test_pulsedb_matlab_cellstr_subjects(tmp_path):
+    ids = ["p001234_1", "p001234_1", "p009999_2"]
+    sigs = _write_matlab_cellstr_pulsedb(tmp_path / "VitalDB_AAMI_Test_Subset.mat", ids, [64, 64, 31])
+    recs = load_pulsedb(tmp_path)
+    assert sorted(r.subject_id for r in recs) == ["pulsedb_p001234_1", "pulsedb_p001234_1",
+                                                  "pulsedb_p009999_2"]
+    by_age = {r.age for r in recs}
+    assert by_age == {64.0, 31.0}
+    first = next(r for r in recs if r.subject_id == "pulsedb_p009999_2")
+    np.testing.assert_allclose(first.ecg, sigs[2, 0])
+    np.testing.assert_allclose(first.ppg, sigs[2, 1])
+
+
 def test_pulsedb_unrecognised_subject_layout_raises(tmp_path):
     _write_pulsedb(tmp_path / "a.mat", np.zeros((5, 3), dtype=np.uint16), [1, 2, 3], 3)
     with pytest.raises(ValueError, match="unrecognised PulseDB Subject layout"):

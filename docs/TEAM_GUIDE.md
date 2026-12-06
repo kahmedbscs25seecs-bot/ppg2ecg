@@ -542,7 +542,7 @@ drive.mount('/content/drive')
 %cd ppg2ecg
 !pip install -q -e .
 import sys; sys.path.insert(0, 'src')   # the repo folder is also named ppg2ecg; make imports find the package in src/
-!python -m pytest -q          # should print "192 passed"; takes ~4 min, so only on the first run of a new environment
+!python -m pytest -q          # should print "193 passed"; takes ~4 min, so only on the first run of a new environment
 ```
 
 The `sys.path` line matters: without it, `from ppg2ecg.loaders import ...` in a notebook cell fails with "No module named 'ppg2ecg.loaders'", because Python finds the cloned folder `ppg2ecg/` before the real package `ppg2ecg/src/ppg2ecg/`. Scripts run with `!python scripts/...` are not affected.
