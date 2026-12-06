@@ -548,6 +548,8 @@ On Kaggle, use the same `git clone` line. Turn on *Settings → Accelerator → 
 
 ## C1. Download the datasets (Person A, days 1–2)
 
+**Easiest way: open the ready notebook** [`notebooks/01_download_data.ipynb` in Colab](https://colab.research.google.com/github/kahmedbscs25seecs-bot/ppg2ecg/blob/main/notebooks/01_download_data.ipynb) and run it top to bottom. It does C1 and C2, with an explanation above every cell. The rest of this section explains what it does.
+
 **One script does all of it:** `scripts/download_data.py`. It downloads each dataset from its official source, puts the files in exactly the folder layout our loaders expect, and skips anything already downloaded (so if Colab disconnects, just run it again).
 
 **Where to put the raw data.** All five datasets need about 8–10 GB once unzipped. Check your free Drive space first:
