@@ -1,0 +1,84 @@
+# Results log
+
+Every number that may end up in the report or the slides goes here, with where it came from.
+Newest stage at the bottom. Screenshots live in [`figures/`](figures/).
+
+---
+
+## Stage C3 · Data preparation (2026-12-06)
+
+**Source:** `notebooks/02_prepare_windows.ipynb`, Steps 6–8, run in Colab on the full data.
+Output windows on Drive: `MyDrive/ppg2ecg/windows/`. Split file: `MyDrive/ppg2ecg/splits/splits.json` (seed 42).
+Preparation took 29.5 minutes on a free Colab CPU.
+
+### Table 1 · Prepared windows per dataset and split (Step 7)
+
+Each window is 4 s of PPG + ECG at 128 Hz (512 samples). `people` = distinct subjects.
+Train windows overlap 10 %; validation and test windows don't overlap.
+
+| File | Windows | People | Hours | Age range |
+|---|---:|---:|---:|---|
+| bidmc_train | 5,668 | 43 | 6.3 | 19–90 |
+| bidmc_val | 590 | 5 | 0.7 | 64–78 |
+| bidmc_test | 580 | 5 | 0.6 | 26–90 |
+| capno_train | 4,389 | 34 | 4.9 | 1–59 |
+| capno_val | 474 | 4 | 0.5 | 3–47 |
+| capno_test | 475 | 4 | 0.5 | 7–63 |
+| pulsedb_train | 25,579 | 640 | 28.4 | 5–90 |
+| pulsedb_val | 3,198 | 80 | 3.6 | 8–81 |
+| pulsedb_test | 3,199 | 80 | 3.6 | 0–86 |
+| dalia_train | 24,169 | 10 | 26.9 | 21–55 |
+| dalia_val | 4,280 | 2 | 4.8 | 34–43 |
+| dalia_test | 6,322 | 3 | 7.0 | 25–28 |
+| wesad_train | 15,933 | 10 | 17.7 | 24–35 |
+| wesad_val | 2,759 | 2 | 3.1 | 27–28 |
+| wesad_test | 4,603 | 3 | 5.1 | 25–29 |
+
+![Step 7 summary table](figures/c3_windows_summary.png)
+
+**Totals**
+
+| Group | Windows | People | Hours |
+|---|---:|---:|---:|
+| Hospital (BIDMC + CapnoBase + PulseDB), all splits | 44,152 | 895 | 49.1 |
+| Hospital, **train** | 35,636 | 717 | 39.6 |
+| Wrist (DaLiA + WESAD), all splits | 58,066 | 30 | 64.6 |
+| Wrist, **train** | 40,102 | 20 | 44.6 |
+| Wrist, **test** (locked until the final run) | 10,925 | 6 | 12.1 |
+| **Everything** | **102,218** | **925** | **113.7** |
+
+### Table 2 · Why windows were dropped (Step 8)
+
+Percent of each dataset's windows, all splits together. `ok` = kept.
+
+| Dataset | Clipped | No R-peaks | Kept (ok) | Windows before checks |
+|---|---:|---:|---:|---:|
+| BIDMC | 1.0 % | 0.0 % | 99.0 % | 6,909 |
+| CapnoBase | 2.4 % | 0.1 % | 97.5 % | 5,474 |
+| PulseDB | 0.0 % | 0.1 % | 99.9 % | 32,000 |
+| DaLiA (wrist) | 0.0 % | 0.0 % | 100.0 % | 34,771 |
+| WESAD (wrist) | 0.0 % | 0.0 % | 100.0 % | 23,295 |
+
+No `nan` or `flat` windows occurred in any dataset.
+
+![Step 8 quality table](figures/c3_quality_drops.png)
+
+### What these tables say (talking points for the slides)
+
+1. **Two kinds of data, about the same amount of each.** About 40 hours of hospital training data from 717 patients, and 45 hours of wrist training data from only 20 people. The hospital data is *wide* (many people); the wrist data is *deep* (a few people, hours each). That's why we pretrain on hospital data, to learn what ECGs look like across many hearts, then adapt to the wrist.
+
+2. **The age challenge is covered on the hospital side, not the wrist side.**
+   - Hospital data spans **ages 0–90**: CapnoBase brings children (from 1 year), BIDMC and PulseDB bring elderly ICU and surgical patients.
+   - The wrist datasets are all **young-to-middle-aged adults (21–55)**, and the wrist *test* people are all **25–29**.
+   - So the age breakdown in our evaluation can only be done on hospital test data. **This is a limitation to state honestly in the report:** we cannot show how the wrist model works on older people, because no public wrist dataset with paired ECG has them.
+
+3. **"Very few windows dropped" does not mean the wrist data is clean.** We only drop a window when the *sensor failed* (clipped, flat, missing) or the chest ECG has *no detectable heartbeats* (so there's no trustworthy target). Windows where the wrist PPG is corrupted by **movement are kept on purpose**: that's what a real watch sees, and the model must cope with it. The messiness shows in the waveforms (notebook 02, Step 9), not in this table.
+
+4. **Clipping happens on the hospital finger sensors, not the wrist.** BIDMC (1 %) and CapnoBase (2.4 %) have windows where the PPG hit the sensor's maximum ("saturated"). The wrist watch never clipped.
+
+5. **The test is fair: split by person.** Every person is in exactly one of train, validation or test, chosen by a fixed random seed. No test person's heartbeat was ever seen in training.
+
+### Things to double-check later
+
+- `pulsedb_test` lists a minimum age of **0**. It may be a real infant in VitalDB, or a missing age stored as 0. Before quoting an age range, check: `w = WindowSet.load('.../pulsedb_test.npz'); print(sorted(set(w.age))[:5])`.
+- `splits.json` still needs to be committed to the repo (`splits/splits.json`) as the permanent record of who is in which split.
