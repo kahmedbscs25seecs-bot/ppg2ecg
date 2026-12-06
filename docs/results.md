@@ -102,7 +102,7 @@ These are good to show when asked "where will your model fail?".
 
 ### Table 3 · Wrist motion by activity, DaLiA training people (Step 10)
 
-`mean_motion` = how much the wrist accelerometer shook during a window (standard deviation of acceleration magnitude, in g). Sorted from calmest to most active.
+`mean_motion` = how much the wrist accelerometer shook during a window (standard deviation of the acceleration magnitude; only the comparison between rows matters). Sorted from calmest to most active.
 
 | Activity | Windows | Mean motion |
 |---|---:|---:|
