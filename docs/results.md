@@ -164,3 +164,53 @@ Wall time: 0.47 h (≈ 1.9 min/epoch) of the 6 h budget.
 - *Under-trained:* `cyc` and val HR MAE were both still falling at the last epoch, and the best epoch is the last one. Only 8 % of the time budget was used, so a longer run is affordable.
 - *Discriminators too strong:* the frequency discriminator's loss `d_f` collapsed to ≈ 0.0005 (it spots every fake), and the time discriminator's `d_t` fell steadily while the generator's `adv_t` rose. When the detectives always win, the forger gets weak feedback. Candidate remedies for run 2: lower β (frequency weight) or train longer with the same settings and compare.
 - Val HR MAE 22.7 bpm is only meaningful next to the PPG baseline on the same windows: see notebook 04.
+
+### E1 run 1 · Validation results (notebook 04)
+
+**Source:** `notebooks/04_evaluate_e1.ipynb`, checkpoint `ckpt/e1/best.pt` (epoch 15). Validation people only; test people untouched. Saved on Drive in `MyDrive/ppg2ecg/results/e1_run1/`.
+
+**Table 4 · Heart-rate error (MAE, bpm; lower is better)**
+
+| HR stretch | Hospital val: generated ECG | Hospital val: PPG | Wrist val: generated ECG | Wrist val: PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 22.79 | **12.00** | 27.91 | **16.74** |
+| 8 s | 15.02 | **7.79** | 19.04 | **12.79** |
+| 16 s | 4.79 | **3.03** | 11.61 | **11.29** |
+
+Verdict (generated beats PPG): **False** at every length, hospital and wrist. Hard bar not yet met (expected for E1).
+
+**Table 5 · Wrist val by activity, 8 s stretches (MAE, bpm)**
+
+| Activity | Generated ECG | PPG |
+|---|---:|---:|
+| cycling | 9.8 | 6.4 |
+| driving | 26.1 | 16.6 |
+| lunch | 27.7 | 18.0 |
+| sitting | 35.3 | 33.5 |
+| stairs | 20.4 | 16.0 |
+| table_soccer | 36.1 | 17.1 |
+| transient | 24.4 | 16.8 |
+| walking | 22.2 | 11.6 |
+| working | 20.6 | 18.5 |
+| wesad_amusement | 8.6 | 3.1 |
+| wesad_baseline | 9.0 | 3.6 |
+| wesad_meditation | 6.2 | 2.7 |
+| wesad_stress | 11.9 | 11.2 |
+
+![E1 run 1, WESAD val: real vs generated ECG](figures/e1r1_overlay_wesad_val.png)
+
+**Reading:**
+- **The main problem is E1 itself, not the wrist yet.** Even on hospital data (the kind it trained on) the generated ECG's HR error is about twice the PPG's. The extra loss on the wrist is smaller (8 s: 15.0 → 19.0). So run 2 must first make E1 good on hospital data.
+- **Longer stretches help a lot.** Hospital 4 s → 16 s: 22.8 → 4.8 bpm. At 16 s on the wrist it is almost a tie (11.6 vs 11.3). Short windows have only ~4–5 beats, so one missed beat changes HR a lot.
+- **What the overlay shows** (three WESAD val windows, picked by waveform error RMSE):
+  - *"best"*: the generated ECG is almost **flat, with no spikes**. Its RMSE is low only because a flat line is close to a mostly flat ECG. **RMSE alone is a misleading score**; HR error is the right one.
+  - *"median"*: one generated spike per real beat, at the right rate, but all about **0.24 s early**. HR is unaffected by a constant shift, but this must be checked before paired training (E2/lever 2), where it would matter.
+  - *"worst"*: spikes too small to be detected as beats, plus extra bumps.
+  - So HR errors come from **missing or weak spikes**: the beat detector skips them, and HR comes out wrong.
+- **Activity:** generated ECG loses everywhere; the gap is largest with arm movement (table soccer, walking). The PPG is very good on calm WESAD people (2.7–3.6 bpm).
+
+**To check later:**
+- DaLiA *sitting*: the PPG's error (33.5 bpm) is the worst of all activities, though sitting is the calmest. Only 2 val people, so possibly one bad recording; look at those windows.
+- The 0.24 s early spikes: check the wrist PPG–ECG alignment from prep against the hospital one.
+
+**Decision for E1 run 2:** change one thing: **train longer** (40 epochs instead of 15, decay from epoch 25, stop early after 10 epochs without improvement). Same model and loss weights, so any change is due to training length. Optional parallel run (second team member's Colab account): `e1_run2b` = the same plus frequency weight β 1 → 0.3, to test the "discriminators too strong" reading.

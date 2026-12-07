@@ -1,0 +1,24 @@
+# E1 run 2b: as e1_run2 but frequency weight beta 1 -> 0.3 (discriminators looked too strong in run 1).
+# E1 run 2: same as e1.yaml but trained longer (run 1 stopped while still improving).
+# E1: unpaired CycleGAN on hospital data (BIDMC + CapnoBase + PulseDB).
+# Every listed set must exist and be non-empty, or training stops with an error.
+# PulseDB fallback: if PulseDB is unavailable, REMOVE pulsedb_train and pulsedb_val below.
+name: e1_run2b
+train_sets: [bidmc_train, capno_train, pulsedb_train]
+val_sets: [bidmc_val, capno_val, pulsedb_val]
+paired: false
+init_from: null
+epochs: 40
+decay_start_epoch: 25
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5
+loss: {alpha: 3.0, beta: 0.3, lam: 30.0, paired: 0.0}
+use_freq_disc: true
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null  # N for all train sets, or {set_name: N}; seeded random choice
+num_workers: 2
+seed: 42
+patience: 10  # stop after N epochs without a better val_hr_mae; null = run all epochs
