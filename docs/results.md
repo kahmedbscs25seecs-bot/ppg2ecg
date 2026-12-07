@@ -214,3 +214,25 @@ Verdict (generated beats PPG): **False** at every length, hospital and wrist. Ha
 - The 0.24 s early spikes: check the wrist PPG–ECG alignment from prep against the hospital one.
 
 **Decision for E1 run 2:** change one thing: **train longer** (40 epochs instead of 15, decay from epoch 25, stop early after 10 epochs without improvement). Same model and loss weights, so any change is due to training length. Optional parallel run (second team member's Colab account): `e1_run2b` = the same plus frequency weight β 1 → 0.3, to test the "discriminators too strong" reading.
+
+### E1 run 2 · Longer training (notebook 05)
+
+**Source:** `notebooks/05_e1_run2.ipynb`, config `configs/e1_run2.yaml` (as run 1 but up to 40 epochs, decay from 25, patience 10). Checkpoint `ckpt/e1_run2/best.pt`. Validation people only. (Training log table: still to add.)
+
+**Table 6 · Run 2 vs run 1, HR MAE (bpm)**
+
+| HR stretch | Hospital: run 1 | Hospital: **run 2** | Hospital: PPG | Wrist: run 1 | Wrist: **run 2** | Wrist: PPG |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 s | 22.79 | **21.84** | 12.00 | 27.91 | 29.71 | 16.74 |
+| 8 s | 15.02 | **12.55** | 7.79 | 19.04 | 20.48 | 12.79 |
+| 16 s | 4.79 | **3.96** | 3.03 | 11.61 | 12.53 | 11.29 |
+
+Verdict: still **False** everywhere.
+
+![E1 run 2, WESAD val: real vs generated ECG](figures/e1r2_overlay_wesad_val.png)
+
+**Reading:**
+- **Longer training helped where E1 is trained (hospital)**: better at every length, and at 16 s it is now close to the PPG (3.96 vs 3.03).
+- **It got slightly worse on the wrist.** The longer the model studies hospital PPG, the more it specialises in hospital-looking pulses. That's the *domain gap*: a model trained on one kind of sensor doesn't automatically transfer to another. This is exactly why the plan has E2 (fine-tune on wrist data).
+- **Overlay:** the spikes are now mostly at the right times (the 0.24 s early shift seen in run 1 is gone in the median window), but many are still too small to be counted as beats, and one window is still almost flat.
+- **Decision:** stop tuning E1. Its job is to be a good hospital starting point, and run 2 is the best one on hospital val, so **run 2 becomes the fixed E1** for the rest of the project. (If the optional run 2b scores lower on hospital val, it replaces run 2; decided on hospital val only.) Next: E2, fine-tuning E1 on the wrist training people.
