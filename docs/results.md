@@ -133,3 +133,34 @@ Committed as [`splits/splits.json`](../splits/splits.json); it must never change
 | WESAD | 10 | 2 | 3 |
 
 Wrist test people: DaLiA S2, S4, S15; WESAD S2, S4, S17. (DaLiA and WESAD are separate studies, so DaLiA's "S2" and WESAD's "S2" are different people.)
+
+---
+
+## Stage C5 · E1 run 1: hospital only, unpaired (2026-12-07)
+
+**Source:** `notebooks/03_first_training.ipynb` Step 9, Colab T4 GPU. Config `configs/e1.yaml` unchanged: 15 epochs, width_mult 0.5, batch 128, lr 1e-4, α=3, β=1, λ=30, paired 0, frequency discriminator on. Checkpoint: `MyDrive/ppg2ecg/ckpt/e1/best.pt` (= epoch 15).
+
+| Epoch | cyc | adv_t | d_t | d_f | val HR MAE (bpm) | fail |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.388 | 1.182 | 0.366 | 0.0496 | 47.15 | 0.000 |
+| 2 | 0.179 | 0.855 | 0.419 | 0.0038 | 23.01 | 0.000 |
+| 3 | 0.146 | 0.874 | 0.389 | 0.0019 | 29.28 | 0.0002 |
+| 4 | 0.135 | 1.201 | 0.305 | 0.1330 | 24.12 | 0.000 |
+| 5 | 0.113 | 1.371 | 0.247 | 0.0029 | 29.04 | 0.0002 |
+| 6 | 0.107 | 1.456 | 0.202 | 0.0017 | 27.38 | 0.0002 |
+| 7 | 0.101 | 1.525 | 0.175 | 0.0016 | 26.28 | 0.000 |
+| 8 | 0.096 | 1.612 | 0.141 | 0.0508 | 25.61 | 0.0005 |
+| 9 | 0.089 | 1.600 | 0.149 | 0.0108 | 24.40 | 0.000 |
+| 10 | 0.088 | 1.633 | 0.133 | 0.0049 | 26.55 | 0.000 |
+| 11 | 0.088 | 1.663 | 0.121 | 0.0036 | 27.24 | 0.000 |
+| 12 | 0.078 | 1.709 | 0.100 | 0.0012 | 25.30 | 0.000 |
+| 13 | 0.070 | 1.711 | 0.094 | 0.0008 | 23.82 | 0.000 |
+| 14 | 0.065 | 1.673 | 0.098 | 0.0006 | 23.25 | 0.000 |
+| 15 | 0.062 | 1.653 | 0.090 | 0.0005 | **22.65** | 0.000 |
+
+Wall time: 0.47 h (≈ 1.9 min/epoch) of the 6 h budget.
+
+**Reading:**
+- *Under-trained:* `cyc` and val HR MAE were both still falling at the last epoch, and the best epoch is the last one. Only 8 % of the time budget was used, so a longer run is affordable.
+- *Discriminators too strong:* the frequency discriminator's loss `d_f` collapsed to ≈ 0.0005 (it spots every fake), and the time discriminator's `d_t` fell steadily while the generator's `adv_t` rose. When the detectives always win, the forger gets weak feedback. Candidate remedies for run 2: lower β (frequency weight) or train longer with the same settings and compare.
+- Val HR MAE 22.7 bpm is only meaningful next to the PPG baseline on the same windows: see notebook 04.
