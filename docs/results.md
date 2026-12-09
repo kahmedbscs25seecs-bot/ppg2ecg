@@ -256,10 +256,11 @@ Verdict: still **False** everywhere.
 - **Hospital-only unpaired training seems to have levelled off** at about 22 bpm on this measure: `cyc` kept falling (to 0.07–0.08) while HR error did not.
 - **Decision:** keep run 2 as the fixed E1. Its hospital val 4 s error is 21.84 (notebook 05 evaluation); 2b's is 22.34 by the training script's measure. That is a tie within noise, so there is no reason to switch.
 
-### Open problem · Run 2's checkpoint may have been overwritten (2026-12-10)
+### Run 2's checkpoint was overwritten; E1 is now run 2b (2026-12-10)
 
 Re-running the notebook 05 evaluation with `RUN = 'e1_run2'` gave a generated-ECG HR error of 72.59 / 73.04 / 68.61 bpm on hospital val and 58.39 / 55.03 / 51.19 on wrist val (4 / 8 / 16 s), far from Table 6 (21.84 / 12.55 / 3.96 and 29.71 / 20.48 / 12.53). The PPG columns are identical, so the data did not change; the model weights did. **These numbers are not a result of run 2 or run 2b and must not go in the report.**
 
-- **Likely cause (not yet confirmed):** the "start training" cell was run again for `e1_run2` on a new Colab machine, which trained from scratch and replaced `best.pt` on Drive after one epoch.
+- **Confirmed:** `ckpt/e1_run2/best.pt` is now "run e1_run2, epoch 1, hospital val HR MAE 72.59", the same 72.59 as the evaluation. So run 2 was started again from scratch and its first epoch replaced the good weights on Drive.
 - **Fix:** `scripts/train.py` now refuses a fresh start when the Drive folder already holds a run. `scripts/check_checkpoints.py` shows what each saved checkpoint really is.
-- **Until this is settled, do not start E2 from `ckpt/e1_run2/best.pt`,** and treat any E2 result made from it as invalid.
+- **Decision: `e1_run2b` is the fixed E1** (β 0.3, second training, epoch 11, hospital val 4 s error 22.34). Run 2 was only 0.5 bpm better, a tie within noise. This replaces the earlier decisions above that name run 2. E2 had not been started, so no E2 result is affected.
+- **For the report:** Table 6 stays valid as a record of run 2 (measured before the overwrite), but run 2's weights no longer exist, so it can't be evaluated further. One side effect: E1 uses β 0.3 and E2 uses β 1.
