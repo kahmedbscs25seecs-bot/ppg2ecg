@@ -1,0 +1,23 @@
+# Lever 2: E2 + paired L1 loss. Only change from e2.yaml: paired: true, loss.paired: 10.0.
+# Start weights on the command line: --init-from .../ckpt/e1_run2b/best.pt (same start as E2,
+# so any difference from E2 comes from the paired loss alone).
+# Model selection (best.pt) uses wrist VALIDATION people.
+name: l2_paired
+train_sets: [dalia_train, wesad_train]
+val_sets: [dalia_val, wesad_val]
+paired: true
+init_from: null
+epochs: 8
+decay_start_epoch: 4
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5  # must equal E1's
+loss: {alpha: 3.0, beta: 1.0, lam: 30.0, paired: 10.0}
+use_freq_disc: true
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null
+num_workers: 2
+seed: 42
+patience: null
