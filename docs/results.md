@@ -319,7 +319,39 @@ Verdict (`summary.json`): `{'4': False, '8': False, '16': True}`. Generated-ECG 
 - **Why a fixed shift:** windows are aligned per record during prep (`align.py`), so the data has the timing. The unpaired loss never tells the model *when* a beat should be, only what an ECG looks like. The paired loss (lever 2) is the lever that teaches timing.
 - **The frequency discriminator collapsed again** (`d_f` 0.009 → 0.0002), as in E1 run 1 (E2 uses β = 1).
 
-**Still to add:** the Step 8 activity table (8 s) and `hr_per_subject.csv`, to see whether the 16 s pass holds for each of the 4 people or comes from one.
+**Table 9 · E2 per person, wrist val, HR MAE (bpm)** (`results/e2/wrist_val/hr_per_subject.csv`)
+
+| Person | 4 s gen | 4 s PPG | 8 s gen | 8 s PPG | 16 s gen | 16 s PPG |
+|---|---:|---:|---:|---:|---:|---:|
+| dalia_S1 | 29.93 | **20.98** | 21.27 | **16.29** | 14.01 | **13.66** |
+| dalia_S12 | 32.32 | **23.84** | 23.96 | **19.11** | **16.52** | 18.69 |
+| wesad_S10 | 13.75 | **8.15** | 8.10 | **5.16** | 4.11 | **3.90** |
+| wesad_S14 | 15.53 | **8.09** | 8.61 | **5.50** | 4.35 | **4.12** |
+
+**Table 10 · E2 by activity, wrist val, 8 s stretches (MAE, bpm)** (E1 run 1 from Table 5 for reference; run 2b's activity table was not printed)
+
+| Activity | E1 run 1 gen | **E2 gen** | PPG |
+|---|---:|---:|---:|
+| cycling | 9.8 | 6.7 | **6.4** |
+| driving | 26.1 | 22.2 | **16.6** |
+| lunch | 27.7 | 23.5 | **18.0** |
+| sitting | 35.3 | **33.0** | 33.5 |
+| stairs | 20.4 | 19.5 | **16.0** |
+| table_soccer | 36.1 | 31.5 | **17.1** |
+| transient | 24.4 | 22.2 | **16.8** |
+| walking | 22.2 | 21.8 | **11.6** |
+| working | 20.6 | 20.9 | **18.5** |
+| wesad_amusement | 8.6 | 7.2 | **3.1** |
+| wesad_baseline | 9.0 | 8.9 | **3.6** |
+| wesad_meditation | 6.2 | 6.3 | **2.7** |
+| wesad_stress | 11.9 | **8.6** | 11.2 |
+
+**Reading (per person and activity):**
+- **The 16 s pass comes from one person.** Only dalia_S12 is better with the generated ECG (16.52 vs 18.69). The other three lose narrowly at 16 s (by 0.21–0.35 bpm). The overall pass happens because S12's large win outweighs three small losses, so the result depends heavily on who is in the val set. It is not yet a robust pass, and the 6 test people may go either way.
+- **At 16 s it is close for everyone** (within 0.4 bpm for three people, a win for the fourth). At 4 and 8 s the PPG wins for every person.
+- **The generated ECG helps where the PPG struggles and hurts where the PPG is easy.** It wins on WESAD stress (8.6 vs 11.2) and ties on sitting (the PPG's worst activity). It loses most on calm WESAD (baseline, meditation, amusement: about 7–9 vs about 3) and on arm movement (table soccer, walking).
+- **Arm movement is still the biggest gap** (table soccer 31.5 vs 17.1, walking 21.8 vs 11.6). That is lever 3's target (motion augmentation), not lever 2's.
+- Compared with E1 run 1, E2 is better or equal on 11 of 13 activities.
 
 **Decision:**
 - **Lever 1 (longer HR window):** 16 s is the best length for generated-ECG HR on wrist val, so 16 s is the chosen window length. No GPU needed.
