@@ -232,7 +232,26 @@ Verdict: still **False** everywhere.
 ![E1 run 2, WESAD val: real vs generated ECG](figures/e1r2_overlay_wesad_val.png)
 
 **Reading:**
-- **Longer training helped where E1 is trained (hospital)**: better at every length, and at 16 s it is now close to the PPG (3.96 vs 3.03).
-- **It got slightly worse on the wrist.** The longer the model studies hospital PPG, the more it specialises in hospital-looking pulses. That's the *domain gap*: a model trained on one kind of sensor doesn't automatically transfer to another. This is exactly why the plan has E2 (fine-tune on wrist data).
-- **Overlay:** the spikes are now mostly at the right times (the 0.24 s early shift seen in run 1 is gone in the median window), but many are still too small to be counted as beats, and one window is still almost flat.
+- **Hospital scores are lower at every length** (at 16 s: 3.96 vs the PPG's 3.03). This is one run of each, and run 2b below shows that repeats of the same settings differ, so treat it as "probably a little better", not proven.
+- **Wrist scores are slightly higher (worse).** One possible explanation is that longer hospital training specialises the model in hospital pulses (the *domain gap*), but a change of 1-2 bpm between single runs could also be chance. What is clear: more hospital training did not help the wrist.
+- **Overlay:** in the median window the spikes sit close to the real beats, but many are small, and one window is almost flat. The windows differ from run 1's picture, so this does **not** show that run 1's 0.24 s early shift is fixed; still to check.
 - **Decision:** stop tuning E1. Its job is to be a good hospital starting point, and run 2 is the best one on hospital val, so **run 2 becomes the fixed E1** for the rest of the project. (If the optional run 2b scores lower on hospital val, it replaces run 2; decided on hospital val only.) Next: E2, fine-tuning E1 on the wrist training people.
+
+### E1 run 2b · Lower frequency weight (β 1 → 0.3), trained twice
+
+**Source:** `notebooks/05_e1_run2.ipynb` with `RUN = 'e1_run2b'`, config `configs/e1_run2b.yaml`. `log.csv` contains **two complete trainings**, one after the other. Both stopped early, 10 epochs after their best one. Why a second one started from scratch is not known. Validation = hospital val people, the training script's own HR measure.
+
+| | Epochs run | Best epoch | Best val HR MAE (bpm) | Val HR MAE range, epochs 5 to end | Final d_f |
+|---|---:|---:|---:|---:|---:|
+| First training | 16 | 6 | 22.14 | 22.14–25.39 | 0.0018 |
+| Second training | 21 | 11 | 22.34 | 22.34–29.13 | 0.1798 (0.0018 the epoch before) |
+| *E1 run 1, for comparison (β = 1)* | 15 | 15 | 22.65 | 22.65–29.04 | 0.0005 |
+
+**Which weights we have:** `ckpt/e1_run2b/best.pt` is the **second** training's epoch 11 (22.34). A fresh start overwrites `best.pt` after its first epoch, so the first training's 22.14 weights are gone.
+
+**Reading:**
+- **No clear benefit from lower β.** 22.1 and 22.3 vs 22.65 in run 1 is smaller than the jumps between neighbouring epochs (often 2–5 bpm).
+- **It did not test "the detectives are too strong" well.** β only scales how much the *generator* listens to the frequency discriminator; it does not weaken the discriminator itself. `d_f` still fell to about 0.002.
+- **A useful accident: a measure of run-to-run noise.** The same config and seed gave different curves (GPU training is not exactly repeatable). Differences of about 1 bpm between single runs should not be called improvements.
+- **Hospital-only unpaired training seems to have levelled off** at about 22 bpm on this measure: `cyc` kept falling (to 0.07–0.08) while HR error did not.
+- **Decision:** keep run 2 as the fixed E1. Its hospital val 4 s error is 21.84 (notebook 05 evaluation); 2b's is 22.34 by the training script's measure. That is a tie within noise, so there is no reason to switch.
