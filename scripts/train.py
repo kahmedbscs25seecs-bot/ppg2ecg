@@ -4,7 +4,8 @@ Usage: python scripts/train.py configs/e1.yaml --windows data/windows --ckpt che
            [--resume] [--mirror DIR] [--init-from PATH]
 
 Use --resume when restarting a session that died: it continues from <ckpt>/last.pt
-(or starts fresh if there is none). Without --resume an existing last.pt is an error.
+(or starts fresh if there is none). Without --resume an existing last.pt, or a --mirror
+that already holds a run, is an error.
 --mirror DIR copies last.pt, best.pt and log.csv into DIR after every epoch (use a
 persistent location, e.g. Google Drive on Colab); with --resume and no <ckpt>/last.pt,
 the mirror's files are copied back into <ckpt> first. --init-from overrides the
@@ -57,6 +58,13 @@ def main(argv: list[str] | None = None) -> None:
     cfg = ExperimentConfig.from_yaml(args.config)
     if args.init_from is not None:
         cfg = dataclasses.replace(cfg, init_from=str(args.init_from))
+    if not args.resume and args.mirror is not None:
+        # A new machine has an empty --ckpt, so only the mirror knows the run already exists.
+        saved = [n for n in MIRRORED if (args.mirror / n).exists()]
+        if saved:
+            raise FileExistsError(
+                f"{args.mirror} already holds a saved run ({', '.join(saved)}); a fresh start would "
+                f"overwrite it. Use --resume to continue it, or rename that folder to train again")
     if args.resume and args.mirror is not None and restore_from_mirror(args.ckpt, args.mirror):
         print(f"[{cfg.name}] restored checkpoints from mirror {args.mirror}", flush=True)
     on_epoch_end = None

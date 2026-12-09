@@ -317,6 +317,28 @@ def test_train_script_resume_restores_from_mirror(wdir, tmp_path):
     assert _load(mirror / "last.pt")["epoch"] == 2
 
 
+def test_train_script_refuses_to_overwrite_mirrored_run(wdir, tmp_path):
+    yml = _write_cfg(tmp_path / "c.yaml", 1)
+    mirror = tmp_path / "drive"
+    train_script.main([str(yml), "--windows", str(wdir), "--ckpt", str(tmp_path / "ck"),
+                       "--mirror", str(mirror)])
+    before = (mirror / "best.pt").read_bytes()
+    with pytest.raises(FileExistsError, match="already holds a saved run"):  # new machine
+        train_script.main([str(yml), "--windows", str(wdir), "--ckpt", str(tmp_path / "new"),
+                           "--mirror", str(mirror)])
+    assert (mirror / "best.pt").read_bytes() == before
+
+
+def test_check_checkpoints_lists_runs(wdir, tmp_path, capsys):
+    from scripts import check_checkpoints
+    c = cfg(epochs=1)
+    _trainer(c).fit(c, wdir, tmp_path / "ckpt" / "r1", resume=False)
+    (tmp_path / "ckpt" / "empty").mkdir()
+    check_checkpoints.main([str(tmp_path / "ckpt")])
+    out = capsys.readouterr().out
+    assert "epoch=1/1" in out and "best.pt: missing" in out and "cannot read" not in out
+
+
 def test_train_script_init_from_overrides_config(wdir, tmp_path):
     c = cfg(epochs=1)
     _trainer(c).fit(c, wdir, tmp_path / "src", resume=False)

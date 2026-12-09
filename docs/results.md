@@ -255,3 +255,11 @@ Verdict: still **False** everywhere.
 - **A useful accident: a measure of run-to-run noise.** The same config and seed gave different curves (GPU training is not exactly repeatable). Differences of about 1 bpm between single runs should not be called improvements.
 - **Hospital-only unpaired training seems to have levelled off** at about 22 bpm on this measure: `cyc` kept falling (to 0.07–0.08) while HR error did not.
 - **Decision:** keep run 2 as the fixed E1. Its hospital val 4 s error is 21.84 (notebook 05 evaluation); 2b's is 22.34 by the training script's measure. That is a tie within noise, so there is no reason to switch.
+
+### Open problem · Run 2's checkpoint may have been overwritten (2026-12-10)
+
+Re-running the notebook 05 evaluation with `RUN = 'e1_run2'` gave a generated-ECG HR error of 72.59 / 73.04 / 68.61 bpm on hospital val and 58.39 / 55.03 / 51.19 on wrist val (4 / 8 / 16 s), far from Table 6 (21.84 / 12.55 / 3.96 and 29.71 / 20.48 / 12.53). The PPG columns are identical, so the data did not change; the model weights did. **These numbers are not a result of run 2 or run 2b and must not go in the report.**
+
+- **Likely cause (not yet confirmed):** the "start training" cell was run again for `e1_run2` on a new Colab machine, which trained from scratch and replaced `best.pt` on Drive after one epoch.
+- **Fix:** `scripts/train.py` now refuses a fresh start when the Drive folder already holds a run. `scripts/check_checkpoints.py` shows what each saved checkpoint really is.
+- **Until this is settled, do not start E2 from `ckpt/e1_run2/best.pt`,** and treat any E2 result made from it as invalid.
