@@ -264,3 +264,63 @@ Re-running the notebook 05 evaluation with `RUN = 'e1_run2'` gave a generated-EC
 - **Fix:** `scripts/train.py` now refuses a fresh start when the Drive folder already holds a run. `scripts/check_checkpoints.py` shows what each saved checkpoint really is.
 - **Decision: `e1_run2b` is the fixed E1** (β 0.3, second training, epoch 11, hospital val 4 s error 22.34). Run 2 was only 0.5 bpm better, a tie within noise. This replaces the earlier decisions above that name run 2. E2 had not been started, so no E2 result is affected.
 - **For the report:** Table 6 stays valid as a record of run 2 (measured before the overwrite), but run 2's weights no longer exist, so it can't be evaluated further. One side effect: E1 uses β 0.3 and E2 uses β 1.
+
+### E1 run 2b · Validation results (notebook 06, Step 6)
+
+**Source:** `notebooks/06_e2_finetune_wrist.ipynb`, Step 6, checkpoint `ckpt/e1_run2b/best.pt` (second training, epoch 11). First full evaluation of the fixed E1. Saved on Drive in `MyDrive/ppg2ecg/results/e1_run2b/`.
+
+**Table 7 · E1 run 2b, HR MAE (bpm)**
+
+| HR stretch | Hospital val: generated ECG | Hospital val: PPG | Wrist val: generated ECG | Wrist val: PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 22.26 | **12.00** | 30.61 | **16.74** |
+| 8 s | 14.05 | **7.79** | 21.36 | **12.79** |
+| 16 s | 4.43 | **3.03** | 12.67 | **11.29** |
+
+Windows: hospital 4,261 / 2,124 / 258 (4 / 8 / 16 s); wrist 7,039 / 3,519 / 1,758. Verdict **False** everywhere. Generated-ECG failure rate on wrist val at 4 s: 1.2 % (PPG 1.0 %).
+
+- Hospital: between run 1 and run 2 (Tables 4 and 6), as expected for a tie. Wrist: the worst of the three E1 runs (30.6 vs 27.9 and 29.7 at 4 s), so E1 is the weakest wrist starting point we had. This does not change the decision: E1 is chosen on hospital val only.
+
+### E2 · Fine-tune E1 (run 2b) on wrist training people (notebook 06)
+
+**Source:** `notebooks/06_e2_finetune_wrist.ipynb`, config `configs/e2.yaml` (8 epochs, lr 1e-4, decay from epoch 4, β = 1, unpaired), started from `ckpt/e1_run2b/best.pt` (log confirms `initialised weights from .../e1_run2b/best.pt`). Validation = wrist val people (2 DaLiA, 2 WESAD). Checkpoint `ckpt/e2/best.pt` = epoch 7. Results in `MyDrive/ppg2ecg/results/e2/`.
+
+**Training log** (`val_hr_mae` = training script's wrist val 4 s measure)
+
+| Epoch | cyc | adv_t | d_t | d_f | val HR MAE | Failure rate |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.1163 | 1.795 | 0.081 | 0.0090 | 29.50 | 0.0020 |
+| 2 | 0.1064 | 1.669 | 0.134 | 0.0170 | 24.93 | 0.0013 |
+| 3 | 0.0995 | 1.735 | 0.094 | 0.0019 | 25.50 | 0.0014 |
+| 4 | 0.0952 | 1.741 | 0.091 | 0.0020 | 25.40 | 0.0013 |
+| 5 | 0.0943 | 1.769 | 0.083 | 0.0019 | 24.98 | 0.0009 |
+| 6 | 0.0815 | 1.775 | 0.076 | 0.0004 | 25.99 | 0.0010 |
+| **7** | 0.0720 | 1.799 | 0.059 | 0.0003 | **24.48** | 0.0004 |
+| 8 | 0.0682 | 1.774 | 0.061 | 0.0002 | 25.21 | 0.0007 |
+
+Wall time 0.29 h (≈ 2.2 min/epoch).
+
+**Table 8 · Wrist val, HR MAE (bpm): E1 vs E2 vs PPG**
+
+| HR stretch | E1 (run 2b) | **E2** | PPG | E2 beats PPG? |
+|---:|---:|---:|---:|---|
+| 4 s | 30.61 | **24.61** | 16.74 | no (+7.9) |
+| 8 s | 21.36 | **16.97** | 12.79 | no (+4.2) |
+| 16 s | 12.67 | **10.88** | 11.29 | **yes (−0.41)** |
+
+Verdict (`summary.json`): `{'4': False, '8': False, '16': True}`. Generated-ECG failure rate 0.04 % at 4 s, 0 at 8 and 16 s (E1: 1.2 %, 0.2 %, 0).
+
+![E2, WESAD val: real vs generated ECG](figures/e2_overlay_wesad_val.png)
+
+**Reading:**
+- **Fine-tuning works.** At every length E2 is clearly better than the E1 it started from (4 s: 30.6 → 24.6; 8 s: 21.4 → 17.0; 16 s: 12.7 → 10.9). These are 4–6 bpm gains, much larger than the ~1 bpm run-to-run noise. Almost all of it came in the first 2 epochs; after that val HR MAE only moved between 24.5 and 26.0.
+- **First pass of the hard bar, at 16 s, on validation.** The margin is small (0.41 bpm, 1,758 windows from only 4 people), so it is a pass to confirm, not a settled result. At 4 and 8 s the PPG is still far ahead.
+- **The overlay has changed in kind.** E1 run 1 gave flat or weak spikes. E2 gives **one strong spike per real beat at the right rate** (median and worst windows). What is wrong now is **timing and level**: the generated beats are shifted by a fixed amount (roughly a quarter to a third of a beat) and the generated trace sits 0.3–0.6 lower than the real one. Neither changes HR, but both make RMSE high, which is why the "worst" window by RMSE is still a good window for HR. The "best" window by RMSE has some spikes that don't line up with real beats.
+- **Why a fixed shift:** windows are aligned per record during prep (`align.py`), so the data has the timing. The unpaired loss never tells the model *when* a beat should be, only what an ECG looks like. The paired loss (lever 2) is the lever that teaches timing.
+- **The frequency discriminator collapsed again** (`d_f` 0.009 → 0.0002), as in E1 run 1 (E2 uses β = 1).
+
+**Still to add:** the Step 8 activity table (8 s) and `hr_per_subject.csv`, to see whether the 16 s pass holds for each of the 4 people or comes from one.
+
+**Decision:**
+- **Lever 1 (longer HR window):** 16 s is the best length for generated-ECG HR on wrist val, so 16 s is the chosen window length. No GPU needed.
+- **Next: lever 2, paired L1 loss**, started from the same `e1_run2b/best.pt`. It targets exactly what the overlay shows (beat timing) and should widen the 16 s margin and narrow the 4–8 s gap. Keep it only if wrist val generated-ECG HR MAE goes down.
