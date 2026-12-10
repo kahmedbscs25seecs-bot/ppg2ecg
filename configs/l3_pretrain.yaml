@@ -1,0 +1,25 @@
+# Lever 3, stage 1: E1 with motion augmentation. Only change from e1_run2b.yaml (the fixed E1):
+# augment_p 0.0 -> 0.5, i.e. half of the hospital PPG training windows get fake motion
+# (baseline wander, 0-3 spikes, sometimes an amplitude drop: src/ppg2ecg/augment.py) before the
+# generator sees them. The ECG side and the validation windows are never changed.
+# Why: arm movement is the largest remaining gap (table soccer, walking), and E1 only ever saw
+# clean hospital PPG. Model selection (best.pt) uses hospital VALIDATION people, as for E1.
+name: l3_pretrain
+train_sets: [bidmc_train, capno_train, pulsedb_train]
+val_sets: [bidmc_val, capno_val, pulsedb_val]
+paired: false
+init_from: null
+epochs: 40
+decay_start_epoch: 25
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5
+loss: {alpha: 3.0, beta: 0.3, lam: 30.0, paired: 0.0}
+use_freq_disc: true
+augment_p: 0.5
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null  # N for all train sets, or {set_name: N}; seeded random choice
+num_workers: 2
+seed: 42
+patience: 10  # stop after N epochs without a better val_hr_mae; null = run all epochs
