@@ -427,3 +427,42 @@ At 4 and 8 s the PPG still wins for every person (full table in notebook 07, Ste
 **Decision:**
 - By the C7 rule (keep if wrist-val gen-ECG HR MAE at the chosen length goes down), **lever 2 is kept**: it is the best model so far (16 s: 9.73 vs PPG 11.29).
 - Because the paired loss did not take effect, test a **stronger paired weight** before moving on (lever 2b: `loss.paired` 10 → 50, everything else the same). Success = `paired_l1` falls and the overlay spikes move onto the real beats. If it doesn't help, keep lever 2 and go to lever 3 (motion augmentation), which targets the biggest remaining gap (table soccer, walking).
+
+### Lever 2b · Paired weight 10 → 50 (notebook 08): rejected
+
+**Source:** `notebooks/08_l2b_paired50.ipynb`, config `configs/l2b_paired50.yaml` (= `l2_paired.yaml` with `loss.paired: 50.0`), started from `ckpt/e1_run2b/best.pt`. Checkpoint `ckpt/l2b_paired50/best.pt` = **epoch 1**. Results in `MyDrive/ppg2ecg/results/l2b_paired50/`.
+
+**Training log**
+
+| Epoch | paired_l1 | cyc | adv_t | d_t | d_f | val HR MAE | Failure rate |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| **1** | 0.2349 | 0.1203 | 1.857 | 0.064 | 0.0094 | **30.65** | 0.0105 |
+| 2 | 0.2291 | 0.1042 | 1.843 | 0.062 | 0.0322 | 34.33 | 0.0168 |
+| 3 | 0.2203 | 0.0945 | 1.915 | 0.032 | 0.0028 | 42.30 | 0.0200 |
+| 4 | 0.2097 | 0.0889 | 1.969 | 0.013 | 0.0021 | 69.77 | 0.0125 |
+| 5 | 0.2125 | 0.0864 | 1.832 | 0.106 | 0.0017 | 50.31 | 0.0085 |
+| 6 | 0.2317 | 0.0796 | 1.661 | 0.122 | 0.0003 | 46.51 | 0.0048 |
+| 7 | 0.2183 | 0.0686 | 1.883 | 0.037 | 0.0003 | 78.69 | 0.0031 |
+| 8 | 0.2092 | 0.0573 | 1.944 | 0.017 | 0.0002 | 90.17 | 0.0018 |
+
+**Table 14 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | E2 | Lever 2 (w 10) | Lever 2b (w 50) | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 24.61 | 24.95 | 30.70 | **16.74** |
+| 8 s | 16.97 | 16.69 | 21.58 | **12.79** |
+| 16 s | 10.88 | **9.73** | 12.88 | 11.29 |
+
+Verdict `{'4': False, '8': False, '16': False}`. Worse than lever 2 for every person at every length (16 s: S1 16.73, S12 18.29, S10 4.99, S14 6.58).
+
+![Lever 2b, WESAD val: real vs generated ECG](figures/l2b_overlay_wesad_val.png)
+
+**Reading:**
+- **The paired loss now did take effect, and it made HR worse.** `paired_l1` fell (0.235 → 0.209), but val HR MAE rose from 30.7 to 90.2 bpm. The epochs with the lowest `paired_l1` (4 and 8) are the ones with the worst HR. The best checkpoint is epoch 1, i.e. after one epoch it was already worse than E2.
+- **Why: plain L1 rewards leaving beats out.** A spike drawn in slightly the wrong place is punished twice (missing where the real one is, extra where the fake one is); drawing no spike is punished only once. So the cheapest answer to "match the real ECG point by point" is a flatter trace. The overlay shows exactly that: in the "best" and "worst" windows most beats are missing or tiny, which the beat detector cannot count. This is the blur risk named before the run, and the same "flat line has low RMSE" trap seen in E1 run 1.
+- **The time shift is not worth chasing for this project.** HR only depends on the spacing between beats, not on where they sit, so a constant shift costs nothing for the hard bar. Lever 2's useful effect, if any, was a mild nudge, not a timing fix.
+
+**Decision:**
+- **Lever 2b is rejected.** Lever 2 (paired weight 10) stays the best model: 16 s 9.73 vs PPG 11.29.
+- No further paired-weight tuning: weight 10 barely acts, weight 50 removes beats. A loss that teaches timing without punishing spikes (for example one that tolerates small shifts) would be a new idea outside the planned levers, and timing doesn't affect HR anyway.
+- **Next:** lever 4 (accelerometer gating, no GPU: read `low_motion.csv` from lever 2's results), then lever 5 (lever 2's config trained for 16 epochs, about 40 min) or lever 3 (motion augmentation, about 8–10 h of GPU).
