@@ -1,0 +1,25 @@
+# Lever 5: longer fine-tune of the best config so far (lever 2: E2 + paired L1, weight 10).
+# Only change from l2_paired.yaml: epochs 8 -> 16, decay_start_epoch 4 -> 8 (same shape, twice as long).
+# patience stays null (TEAM_GUIDE C7 suggests 3): in lever 2, val HR MAE went 4 epochs without improving
+# (epochs 4-7) before its best epoch 8, so patience 3 would stop at about epoch 7 and not test "longer".
+# Start weights: --init-from .../ckpt/e1_run2b/best.pt (same start as E2 and lever 2).
+# Model selection (best.pt) uses wrist VALIDATION people.
+name: l5_long
+train_sets: [dalia_train, wesad_train]
+val_sets: [dalia_val, wesad_val]
+paired: true
+init_from: null
+epochs: 16
+decay_start_epoch: 8
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5  # must equal E1's
+loss: {alpha: 3.0, beta: 1.0, lam: 30.0, paired: 10.0}
+use_freq_disc: true
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null
+num_workers: 2
+seed: 42
+patience: null
