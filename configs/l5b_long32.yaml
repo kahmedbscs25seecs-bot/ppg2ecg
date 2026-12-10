@@ -1,0 +1,26 @@
+# Lever 5b: lever 5 trained twice as long again. Only change from l5_long.yaml:
+# epochs 16 -> 32, decay_start_epoch 8 -> 16 (same shape: constant lr for the first half,
+# then linear decay to 0). Why: lever 5's best epoch was its last one (16), and most of its
+# gain came while the learning rate was shrinking, so it may not have finished improving.
+# No early stopping (patience null), so all 32 epochs run.
+# Start weights: --init-from .../ckpt/e1_run2b/best.pt (same start as E2, lever 2 and lever 5).
+# Model selection (best.pt) uses wrist VALIDATION people.
+name: l5b_long32
+train_sets: [dalia_train, wesad_train]
+val_sets: [dalia_val, wesad_val]
+paired: true
+init_from: null
+epochs: 32
+decay_start_epoch: 16
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5  # must equal E1's
+loss: {alpha: 3.0, beta: 1.0, lam: 30.0, paired: 10.0}
+use_freq_disc: true
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null
+num_workers: 2
+seed: 42
+patience: null

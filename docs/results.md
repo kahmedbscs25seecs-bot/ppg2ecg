@@ -469,7 +469,7 @@ Verdict `{'4': False, '8': False, '16': False}`. Worse than lever 2 for every pe
 
 ### Lever 5 · Lever 2 trained longer, 8 → 16 epochs (notebook 09): kept, new best model
 
-**Source:** `notebooks/09_l5_long.ipynb`, config `configs/l5_long.yaml` (= `l2_paired.yaml` with `epochs: 16`, `decay_start_epoch: 8`, no early stopping), started from `ckpt/e1_run2b/best.pt`. Checkpoint `ckpt/l5_long/best.pt` = epoch 16 (see the warning below). Results in `MyDrive/ppg2ecg/results/l5_long/`.
+**Source:** `notebooks/09_l5_long.ipynb`, config `configs/l5_long.yaml` (= `l2_paired.yaml` with `epochs: 16`, `decay_start_epoch: 8`, no early stopping), started from `ckpt/e1_run2b/best.pt`. Checkpoint `ckpt/l5_long/best.pt` = epoch 16 (confirmed, see the warning below). Results in `MyDrive/ppg2ecg/results/l5_long/`.
 
 **Training log** (first training, epochs 1–16)
 
@@ -492,7 +492,7 @@ Verdict `{'4': False, '8': False, '16': False}`. Worse than lever 2 for every pe
 | 15 | 0.2646 | 0.0585 | 1.821 | 0.049 | 0.0001 | 23.70 | 0.0010 | 0.539 |
 | **16** | 0.2655 | 0.0577 | 1.797 | 0.052 | 0.0001 | **22.08** | 0.0016 | 0.605 |
 
-**Warning, two trainings at once:** `log.csv` has one more row after epoch 16: "epoch 15, val 22.58, 0.570 h". A second training (a `--resume`, most likely Step 5 run while the first was still going) restarted from the epoch 14 save and ran alongside the first, sharing the GPU (epochs 15–16 took about 0.07 h instead of 0.035 h) and the same checkpoint folder. The first training's rows 1–16 are complete and consistent. The Step 6 evaluation (4 s: 22.14) matches the first training's epoch 16 (22.08), as the earlier runs' evaluations matched their best epochs, so the evaluated `best.pt` is most likely that one. If the second training reached its own epoch 16 later with a val score below 22.33, it would have replaced `best.pt`: to be checked with `scripts/check_checkpoints.py` (which epoch, which score, saved when) before this model is used further. **Fix:** `scripts/train.py` now refuses to start a second training in the same checkpoint folder (`src/ppg2ecg/runlock.py`), and Step 5 in notebooks 05–09 says to run it only after training has stopped.
+**Warning, two trainings at once:** `log.csv` has one more row after epoch 16: "epoch 15, val 22.58, 0.570 h". A second training (a `--resume`, most likely Step 5 run while the first was still going) restarted from the epoch 14 save and ran alongside the first, sharing the GPU (epochs 15–16 took about 0.07 h instead of 0.035 h) and the same checkpoint folder. The first training's rows 1–16 are complete and consistent. The Step 6 evaluation (4 s: 22.14) matches the first training's epoch 16 (22.08), as the earlier runs' evaluations matched their best epochs, **Confirmed** with `scripts/check_checkpoints.py`: `best.pt` = run l5_long, epoch 16/16, best val 22.08, i.e. the first training's epoch 16, the model evaluated above. `last.pt` = the second training's epoch 15 (best val 22.33); that training logged no epoch 16, so it most likely ended with the session. Nothing resumes from `last.pt`, so this doesn't affect the results. **Fix:** `scripts/train.py` now refuses to start a second training in the same checkpoint folder (`src/ppg2ecg/runlock.py`), and Step 5 in notebooks 05–09 says to run it only after training has stopped.
 
 **Table 15 · Wrist val, HR MAE (bpm)**
 
