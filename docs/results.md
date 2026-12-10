@@ -607,3 +607,23 @@ Verdict `{'4': False, '8': False, '16': True}`; 16 s margin over the PPG **2.79 
 - **Lever 5b is kept: it is the new best model** (`ckpt/l5b_long32/best.pt`, 16 s 8.50 vs PPG 11.29).
 - **Stop lengthening training**: epochs 17–32 brought nothing. Further gains have to come from a different change.
 - Remaining planned options: lever 4 (accelerometer gating, no GPU, secondary result only) and lever 3 (motion augmentation, about 8–10 h GPU, targets the remaining arm-movement gap: table soccer 21.8 vs 17.1, walking 18.6 vs 11.6). Or stop the levers here and run the one-time test (C8) with lever 5b.
+
+### Selection check · Lever 5b's last epoch instead of its best (2026-12-11)
+
+**Why:** `best.pt` (epoch 15) is the lowest of 32 noisy val scores, chosen on the same 4 val people that the results are reported on, so its val numbers are flattered by the choice. `last.pt` (epoch 32) was never chosen for its score, so it shows what the same training gives without that luck. Same evaluation (`scripts/evaluate.py`, wrist val). Results in `MyDrive/ppg2ecg/results/l5b_last/`.
+
+**Table 21 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | L5b best.pt (epoch 15, chosen) | L5b last.pt (epoch 32, not chosen) | Difference | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 21.23 | 23.36 | 2.13 | **16.74** |
+| 8 s | 14.07 | 15.69 | 1.62 | **12.79** |
+| 16 s | **8.50** | **9.44** | 0.94 | 11.29 |
+
+Verdict for `last.pt`: `{'4': False, '8': False, '16': True}`.
+
+**Reading:**
+- **The 16 s pass does not depend on a lucky epoch.** The unchosen epoch 32 still beats the PPG at 16 s by 1.86 bpm.
+- **Choosing the best epoch is worth roughly 1 bpm at 16 s and 2 bpm at 4 s** on these 4 people. That is about how much the chosen model's val numbers are flattered, and about what to expect the test numbers to come out worse than val (on top of any differences between the val and test people).
+- Lever 5b's `last.pt` (9.44) is about the same as lever 5's `best.pt` (9.13), which fits the earlier reading: training past about 15 epochs adds little.
+- **For the final test:** with `best.pt` at 8.50 and a selection effect of about 1 bpm, a 16 s test result around 9.5 vs the PPG's would still pass if the test people behave like the val people. With only 6 test people that is far from certain; the margin per person at 16 s was small for the WESAD val people (0.15 and 0.49 bpm).
