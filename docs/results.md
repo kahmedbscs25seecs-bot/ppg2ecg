@@ -356,3 +356,74 @@ Verdict (`summary.json`): `{'4': False, '8': False, '16': True}`. Generated-ECG 
 **Decision:**
 - **Lever 1 (longer HR window):** 16 s is the best length for generated-ECG HR on wrist val, so 16 s is the chosen window length. No GPU needed.
 - **Next: lever 2, paired L1 loss**, started from the same `e1_run2b/best.pt`. It targets exactly what the overlay shows (beat timing) and should widen the 16 s margin and narrow the 4–8 s gap. Keep it only if wrist val generated-ECG HR MAE goes down.
+
+### Lever 2 · E2 + paired L1 loss (notebook 07)
+
+**Source:** `notebooks/07_l2_paired.ipynb`, config `configs/l2_paired.yaml` (= `e2.yaml` with `paired: true`, `loss.paired: 10.0`), started from `ckpt/e1_run2b/best.pt` like E2. Checkpoint `ckpt/l2_paired/best.pt` = epoch 8. Results in `MyDrive/ppg2ecg/results/l2_paired/`. (The Step 4 output also shows a `--resume` started after training had finished; it did nothing, since all 8 epochs were done.)
+
+**Training log**
+
+| Epoch | paired_l1 | cyc | adv_t | d_t | d_f | val HR MAE | Failure rate |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.2636 | 0.1150 | 1.799 | 0.080 | 0.0089 | 25.57 | 0.0018 |
+| 2 | 0.2591 | 0.1038 | 1.752 | 0.094 | 0.0243 | 27.64 | 0.0010 |
+| 3 | 0.2609 | 0.0960 | 1.772 | 0.084 | 0.0021 | 24.87 | 0.0013 |
+| 4 | 0.2610 | 0.0951 | 1.688 | 0.132 | 0.0019 | 27.95 | 0.0010 |
+| 5 | 0.2657 | 0.0886 | 1.691 | 0.107 | 0.0019 | 26.43 | 0.0009 |
+| 6 | 0.2636 | 0.0789 | 1.809 | 0.065 | 0.0004 | 25.13 | 0.0017 |
+| 7 | 0.2638 | 0.0707 | 1.812 | 0.057 | 0.0003 | 26.02 | 0.0011 |
+| **8** | 0.2664 | 0.0678 | 1.779 | 0.060 | 0.0002 | **24.84** | 0.0006 |
+
+Wall time 0.29 h.
+
+**Table 11 · Wrist val, HR MAE (bpm): E2 vs lever 2 vs PPG**
+
+| HR stretch | E2 | **Lever 2** | PPG |
+|---:|---:|---:|---:|
+| 4 s | **24.61** | 24.95 | 16.74 |
+| 8 s | 16.97 | **16.69** | 12.79 |
+| 16 s | 10.88 | **9.73** | 11.29 |
+
+Verdict: `{'4': False, '8': False, '16': True}` (same as E2; the 16 s margin grows from 0.41 to 1.56 bpm).
+
+**Table 12 · Per person, 16 s (bpm)**
+
+| Person | E2 | Lever 2 | PPG | Lever 2 vs PPG |
+|---|---:|---:|---:|---|
+| dalia_S1 | 14.01 | 12.48 | 13.66 | **wins** (was losing) |
+| dalia_S12 | 16.52 | 14.43 | 18.69 | **wins** |
+| wesad_S10 | 4.11 | 4.02 | 3.90 | loses by 0.12 |
+| wesad_S14 | 4.35 | 4.09 | 4.12 | tie (wins by 0.03) |
+
+At 4 and 8 s the PPG still wins for every person (full table in notebook 07, Step 7).
+
+**Table 13 · By activity, 8 s (bpm)**
+
+| Activity | E2 | Lever 2 | PPG |
+|---|---:|---:|---:|
+| cycling | 6.7 | **6.2** | 6.4 |
+| driving | 22.2 | 23.1 | **16.6** |
+| lunch | 23.5 | 23.8 | **18.0** |
+| sitting | **33.0** | 37.1 | 33.5 |
+| stairs | 19.5 | 19.2 | **16.0** |
+| table_soccer | 31.5 | 25.9 | **17.1** |
+| transient | 22.2 | 21.5 | **16.8** |
+| walking | 21.8 | 21.4 | **11.6** |
+| working | 20.9 | 19.4 | **18.5** |
+| wesad_amusement | 7.2 | 6.9 | **3.1** |
+| wesad_baseline | 8.9 | 8.6 | **3.6** |
+| wesad_meditation | 6.3 | 5.6 | **2.7** |
+| wesad_stress | 8.6 | **8.4** | 11.2 |
+
+![Lever 2, WESAD val: real vs generated ECG](figures/l2_overlay_wesad_val.png)
+
+**Reading:**
+- **At 16 s (the length chosen by lever 1) lever 2 is better: 10.88 → 9.73**, and better for **all four people**. The pass now holds for 3 of 4 people (one of them a tie) instead of 1 of 4. At 4 and 8 s the change is within noise (+0.3 and −0.3).
+- **But the paired loss itself was not learned.** `paired_l1` stayed flat (0.264 → 0.266) for all 8 epochs, and the overlay looks almost the same as E2's: same constant time shift (generated spikes about 0.2 s before the real ones), same lower baseline. Even a constant offset, the easiest thing an L1 loss can fix, was not corrected. So the timing problem lever 2 was meant to fix is **not fixed**, and the 16 s gain is not explained by it.
+- **Likely reason: weight 10 is too small next to the other losses.** Per step the generator's loss is roughly 3 × 1.8 (adversarial) + 30 × 0.08 (cycle) + 10 × 0.26 (paired) ≈ 5.4 + 2.4 + 2.6, so the paired term is the smallest part, and the adversarial and cycle terms keep pulling the same way they did in E2. (The code was checked: lever 2 really uses the paired windows, `PairedWindows`, the same PPG and ECG moment.)
+- **Activity:** table soccer improves a lot (31.5 → 25.9), sitting gets worse (33.0 → 37.1). Both are DaLiA; with 2 people per dataset these swings are within what a single run can do.
+- How sure: one run each. The 16 s gain (1.15 bpm) is about the size of run-to-run noise, but it goes the same way for all four people, which makes chance less likely.
+
+**Decision:**
+- By the C7 rule (keep if wrist-val gen-ECG HR MAE at the chosen length goes down), **lever 2 is kept**: it is the best model so far (16 s: 9.73 vs PPG 11.29).
+- Because the paired loss did not take effect, test a **stronger paired weight** before moving on (lever 2b: `loss.paired` 10 → 50, everything else the same). Success = `paired_l1` falls and the overlay spikes move onto the real beats. If it doesn't help, keep lever 2 and go to lever 3 (motion augmentation), which targets the biggest remaining gap (table soccer, walking).
