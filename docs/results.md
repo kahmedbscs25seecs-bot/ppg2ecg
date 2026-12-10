@@ -544,3 +544,66 @@ Verdict `{'4': False, '8': False, '16': True}`; the 16 s margin over the PPG is 
 - **Caution, choosing on validation:** we have now picked between several models using the same 4 val people. The more we choose this way, the more the val numbers flatter the chosen model. The one-time test run (C8) is the honest check.
 
 **Decision:** **lever 5 is kept; it is the new best model** (16 s: 9.13 vs PPG 11.29, all 4 val people). Since the best epoch was again the last, a longer run (e.g. 32 epochs, about 1.2 h) is a cheap next step, before the much more expensive lever 3 (motion augmentation).
+
+### Lever 5b · 32 epochs (notebook 10): kept, new best model
+
+**Source:** `notebooks/10_l5b_long32.ipynb`, config `configs/l5b_long32.yaml` (= `l5_long.yaml` with `epochs: 32`, `decay_start_epoch: 16`), started from `ckpt/e1_run2b/best.pt`. One training, resumed once after epoch 17 (session ended); the log has one row per epoch, no overlap. Checkpoint `ckpt/l5b_long32/best.pt` = **epoch 15**. Results in `MyDrive/ppg2ecg/results/l5b_long32/`.
+
+**Training log, val HR MAE (4 s) by epoch**
+
+| Epochs | 1–4 | 5–8 | 9–12 | 13–16 | 17–20 | 21–24 | 25–28 | 29–32 |
+|---|---|---|---|---|---|---|---|---|
+| val HR MAE | 26.08 25.74 25.59 26.21 | 24.49 24.47 24.65 23.53 | 25.53 24.33 26.99 22.62 | 23.19 21.61 **21.19** 21.90 | 22.04 24.70 25.57 22.40 | 23.12 23.67 23.32 24.43 | 23.29 23.16 23.42 23.19 | 23.70 23.38 23.39 23.38 |
+
+`paired_l1` flat at 0.26–0.27; `cyc` 0.115 → 0.054; `d_f` 0.017 → 0.0001; failure rate ≤ 0.4 %. Wall time 1.20 h.
+
+**Table 18 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | Lever 2 (8 ep.) | Lever 5 (16 ep.) | **Lever 5b (32 ep.)** | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 24.95 | 22.14 | **21.23** | 16.74 |
+| 8 s | 16.69 | 15.32 | **14.07** | 12.79 |
+| 16 s | 9.73 | 9.13 | **8.50** | 11.29 |
+
+Verdict `{'4': False, '8': False, '16': True}`; 16 s margin over the PPG **2.79 bpm**.
+
+**Table 19 · Per person (bpm)**
+
+| Person | 4 s L5b | 4 s PPG | 8 s L5b | 8 s PPG | 16 s L5 | **16 s L5b** | 16 s PPG |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dalia_S1 | 26.35 | 20.98 | 18.49 | 16.29 | 12.08 | **11.21** | 13.66 |
+| dalia_S12 | 27.69 | 23.84 | **18.85** | 19.11 | 13.05 | **12.03** | 18.69 |
+| wesad_S10 | 11.69 | 8.15 | 6.87 | 5.16 | 3.89 | **3.75** | 3.90 |
+| wesad_S14 | 12.96 | 8.09 | 7.02 | 5.50 | 3.82 | **3.63** | 4.12 |
+
+**Table 20 · By activity, 8 s (bpm)**
+
+| Activity | Lever 2 | Lever 5 | **Lever 5b** | PPG |
+|---|---:|---:|---:|---:|
+| cycling | 6.2 | 4.8 | **5.2** | 6.4 |
+| driving | 23.1 | 20.7 | 16.6 | 16.6 |
+| lunch | 23.8 | 22.8 | 19.6 | **18.0** |
+| sitting | 37.1 | 33.1 | **31.5** | 33.5 |
+| stairs | 19.2 | 18.3 | 17.1 | **16.0** |
+| table_soccer | 25.9 | 28.1 | 21.8 | **17.1** |
+| transient | 21.5 | 19.4 | 18.3 | **16.8** |
+| walking | 21.4 | 17.8 | 18.6 | **11.6** |
+| working | 19.4 | 17.7 | **17.0** | 18.5 |
+| wesad_amusement | 6.9 | 5.5 | 6.8 | **3.1** |
+| wesad_baseline | 8.6 | 6.4 | 5.6 | **3.6** |
+| wesad_meditation | 5.6 | 4.3 | 4.0 | **2.7** |
+| wesad_stress | 8.4 | 10.2 | **10.4** | 11.2 |
+
+![Lever 5b, WESAD val: real vs generated ECG](figures/l5b_overlay_wesad_val.png)
+![Lever 5b, DaLiA val: real vs generated ECG](figures/l5b_overlay_dalia_val.png)
+
+**Reading:**
+- **Best model so far at every length:** 16 s 9.13 → 8.50, 8 s 15.32 → 14.07, 4 s 22.14 → 21.23. At 16 s **all four people now beat the PPG** (closest: wesad_S10, 3.75 vs 3.90). At 8 s one person, dalia_S12, beats the PPG for the first time (18.85 vs 19.11). At 8 s the generated ECG wins or ties 5 of 13 activities (cycling, driving tie, sitting, working, stress).
+- **But the shape of the training curve changed the story from lever 5.** The best epoch is 15, *before* the learning rate started shrinking (epoch 17). During epochs 17–32 val HR MAE did not improve; it settled at about 23.2–23.4, while `cyc` kept falling. So "the gain comes while the learning rate shrinks" (lever 5) does not hold up, and training past about 15 epochs does not help.
+- **Part of the gain is likely selection, not a better model.** val HR MAE jumps 1–3 bpm between neighbouring epochs. `best.pt` is the lowest of 32 noisy values, checked on the same 4 val people the results are reported on; the lowest of 32 tends to be luckier than the lowest of 16. The per-person improvements are small but all in the same direction, so the model is probably slightly better, but by less than the table suggests.
+- **Overlays:** unchanged in kind: one spike per real beat at the right rate, constant shift and offset (not affecting HR). DaLiA "worst" (dalia_S12) is again a window where the generated ECG is noise with no clear beats.
+
+**Decision:**
+- **Lever 5b is kept: it is the new best model** (`ckpt/l5b_long32/best.pt`, 16 s 8.50 vs PPG 11.29).
+- **Stop lengthening training**: epochs 17–32 brought nothing. Further gains have to come from a different change.
+- Remaining planned options: lever 4 (accelerometer gating, no GPU, secondary result only) and lever 3 (motion augmentation, about 8–10 h GPU, targets the remaining arm-movement gap: table soccer 21.8 vs 17.1, walking 18.6 vs 11.6). Or stop the levers here and run the one-time test (C8) with lever 5b.
