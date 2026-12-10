@@ -434,3 +434,21 @@ def test_best_saved_before_last_and_ref_hr_cached(wdir, tmp_path, monkeypatch):
     t.fit(c, wdir, tmp_path / "c", resume=False)
     assert saved == ["best.pt", "last.pt", "best.pt", "last.pt"]
     assert len(calls) == 3  # real-ECG HR once + generated HR per epoch
+
+
+def test_train_script_refuses_while_another_training_runs(tmp_path):
+    import subprocess
+    import sys
+
+    from ppg2ecg.runlock import LOCK_NAME
+    ck = tmp_path / "ck"
+    ck.mkdir()
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        (ck / LOCK_NAME).write_text(str(other.pid))
+        with pytest.raises(RuntimeError, match="already running"):
+            train_script.main(["unused.yaml", "--windows", str(tmp_path), "--ckpt", str(ck),
+                               "--resume"])
+    finally:
+        other.kill()
+        other.wait()

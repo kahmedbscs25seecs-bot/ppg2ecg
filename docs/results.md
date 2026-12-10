@@ -466,3 +466,81 @@ Verdict `{'4': False, '8': False, '16': False}`. Worse than lever 2 for every pe
 - **Lever 2b is rejected.** Lever 2 (paired weight 10) stays the best model: 16 s 9.73 vs PPG 11.29.
 - No further paired-weight tuning: weight 10 barely acts, weight 50 removes beats. A loss that teaches timing without punishing spikes (for example one that tolerates small shifts) would be a new idea outside the planned levers, and timing doesn't affect HR anyway.
 - **Next:** lever 4 (accelerometer gating, no GPU: read `low_motion.csv` from lever 2's results), then lever 5 (lever 2's config trained for 16 epochs, about 40 min) or lever 3 (motion augmentation, about 8–10 h of GPU).
+
+### Lever 5 · Lever 2 trained longer, 8 → 16 epochs (notebook 09): kept, new best model
+
+**Source:** `notebooks/09_l5_long.ipynb`, config `configs/l5_long.yaml` (= `l2_paired.yaml` with `epochs: 16`, `decay_start_epoch: 8`, no early stopping), started from `ckpt/e1_run2b/best.pt`. Checkpoint `ckpt/l5_long/best.pt` = epoch 16 (see the warning below). Results in `MyDrive/ppg2ecg/results/l5_long/`.
+
+**Training log** (first training, epochs 1–16)
+
+| Epoch | paired_l1 | cyc | adv_t | d_t | d_f | val HR MAE | Failure rate | Hours |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.2625 | 0.1170 | 1.798 | 0.087 | 0.0091 | 27.43 | 0.0016 | 0.037 |
+| 2 | 0.2592 | 0.1080 | 1.760 | 0.085 | 0.0299 | 28.10 | 0.0030 | 0.072 |
+| 3 | 0.2611 | 0.1000 | 1.736 | 0.101 | 0.0020 | 24.29 | 0.0021 | 0.106 |
+| 4 | 0.2619 | 0.0973 | 1.806 | 0.069 | 0.0018 | 27.37 | 0.0016 | 0.141 |
+| 5 | 0.2617 | 0.0908 | 1.757 | 0.091 | 0.0016 | 26.69 | 0.0018 | 0.176 |
+| 6 | 0.2617 | 0.0888 | 1.675 | 0.136 | 0.0014 | 25.10 | 0.0010 | 0.211 |
+| 7 | 0.2656 | 0.0882 | 1.686 | 0.111 | 0.0015 | 24.29 | 0.0007 | 0.248 |
+| 8 | 0.2634 | 0.0846 | 1.801 | 0.072 | 0.0014 | 23.59 | 0.0013 | 0.284 |
+| 9 | 0.2638 | 0.0840 | 1.794 | 0.077 | 0.0014 | 23.34 | 0.0009 | 0.319 |
+| 10 | 0.2620 | 0.0766 | 1.843 | 0.054 | 0.0004 | 23.86 | 0.0017 | 0.354 |
+| 11 | 0.2624 | 0.0709 | 1.830 | 0.060 | 0.0003 | 24.87 | 0.0014 | 0.390 |
+| 12 | 0.2626 | 0.0682 | 1.825 | 0.059 | 0.0001 | 22.62 | 0.0014 | 0.424 |
+| 13 | 0.2631 | 0.0641 | 1.839 | 0.051 | 0.0001 | 23.24 | 0.0016 | 0.464 |
+| 14 | 0.2634 | 0.0601 | 1.851 | 0.045 | 0.0001 | 22.33 | 0.0018 | 0.498 |
+| 15 | 0.2646 | 0.0585 | 1.821 | 0.049 | 0.0001 | 23.70 | 0.0010 | 0.539 |
+| **16** | 0.2655 | 0.0577 | 1.797 | 0.052 | 0.0001 | **22.08** | 0.0016 | 0.605 |
+
+**Warning, two trainings at once:** `log.csv` has one more row after epoch 16: "epoch 15, val 22.58, 0.570 h". A second training (a `--resume`, most likely Step 5 run while the first was still going) restarted from the epoch 14 save and ran alongside the first, sharing the GPU (epochs 15–16 took about 0.07 h instead of 0.035 h) and the same checkpoint folder. The first training's rows 1–16 are complete and consistent. The Step 6 evaluation (4 s: 22.14) matches the first training's epoch 16 (22.08), as the earlier runs' evaluations matched their best epochs, so the evaluated `best.pt` is most likely that one. If the second training reached its own epoch 16 later with a val score below 22.33, it would have replaced `best.pt`: to be checked with `scripts/check_checkpoints.py` (which epoch, which score, saved when) before this model is used further. **Fix:** `scripts/train.py` now refuses to start a second training in the same checkpoint folder (`src/ppg2ecg/runlock.py`), and Step 5 in notebooks 05–09 says to run it only after training has stopped.
+
+**Table 15 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | E2 | Lever 2 (8 ep.) | **Lever 5 (16 ep.)** | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 24.61 | 24.95 | **22.14** | 16.74 |
+| 8 s | 16.97 | 16.69 | **15.32** | 12.79 |
+| 16 s | 10.88 | 9.73 | **9.13** | 11.29 |
+
+Verdict `{'4': False, '8': False, '16': True}`; the 16 s margin over the PPG is now **2.16 bpm** (E2 0.41, lever 2 1.56).
+
+**Table 16 · Per person (bpm)**
+
+| Person | 4 s L5 | 4 s PPG | 8 s L5 | 8 s PPG | 16 s E2 | 16 s L2 | **16 s L5** | 16 s PPG |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| dalia_S1 | 27.04 | 20.98 | 20.10 | 16.29 | 14.01 | 12.48 | **12.08** | 13.66 |
+| dalia_S12 | 29.37 | 23.84 | 20.96 | 19.11 | 16.52 | 14.43 | **13.05** | 18.69 |
+| wesad_S10 | 12.80 | 8.15 | 7.07 | 5.16 | 4.11 | 4.02 | **3.89** | 3.90 |
+| wesad_S14 | 12.90 | 8.09 | 7.50 | 5.50 | 4.35 | 4.09 | **3.82** | 4.12 |
+
+**Table 17 · By activity, 8 s (bpm)**
+
+| Activity | E2 | Lever 2 | **Lever 5** | PPG |
+|---|---:|---:|---:|---:|
+| cycling | 6.7 | 6.2 | **4.8** | 6.4 |
+| driving | 22.2 | 23.1 | 20.7 | **16.6** |
+| lunch | 23.5 | 23.8 | 22.8 | **18.0** |
+| sitting | 33.0 | 37.1 | **33.1** | 33.5 |
+| stairs | 19.5 | 19.2 | 18.3 | **16.0** |
+| table_soccer | 31.5 | 25.9 | 28.1 | **17.1** |
+| transient | 22.2 | 21.5 | 19.4 | **16.8** |
+| walking | 21.8 | 21.4 | 17.8 | **11.6** |
+| working | 20.9 | 19.4 | **17.7** | 18.5 |
+| wesad_amusement | 7.2 | 6.9 | 5.5 | **3.1** |
+| wesad_baseline | 8.9 | 8.6 | 6.4 | **3.6** |
+| wesad_meditation | 6.3 | 5.6 | 4.3 | **2.7** |
+| wesad_stress | 8.6 | 8.4 | 10.2 | 11.2 |
+
+![Lever 5, WESAD val: real vs generated ECG](figures/l5_overlay_wesad_val.png)
+![Lever 5, DaLiA val: real vs generated ECG](figures/l5_overlay_dalia_val.png)
+
+**Reading:**
+- **Longer training helped, at every length.** 4 s: 24.95 → 22.14, 8 s: 16.69 → 15.32, 16 s: 9.73 → 9.13 (vs lever 2). The 4 s and 8 s gains (2.8 and 1.4 bpm) are larger than run-to-run noise, and **every person improved at every length**.
+- **The 16 s pass now holds for all four people** (wesad_S10 by only 0.01, a tie). With E2 it held for 1 of 4, with lever 2 for 3 of 4 (one tie).
+- **Most of the gain came while the learning rate was shrinking** (epochs 9–16: val went from about 24 to 22). The best epoch is again the last one, so training may still not be finished.
+- **Still losing at 4 and 8 s, for every person.** At 8 s the generated ECG now beats the PPG on 4 of 13 activities (cycling, sitting, working, stress). Calm WESAD improved a lot (baseline 8.6 → 6.4) but the PPG is still better there. Arm movement remains the largest gap (table soccer 28.1 vs 17.1, walking 17.8 vs 11.6).
+- **Overlays:** WESAD looks like lever 2 (right rhythm, constant shift, line too low; doesn't affect HR). DaLiA "median" spikes now sit close to the real beats. DaLiA "worst" (dalia_S12) is a window where the generated ECG is just noise, with no clear beats: probably heavy motion.
+- `paired_l1` stayed flat at about 0.26 as in lever 2; `cyc` kept falling (0.117 → 0.058); `d_f` collapsed to 0.0001.
+- **Caution, choosing on validation:** we have now picked between several models using the same 4 val people. The more we choose this way, the more the val numbers flatter the chosen model. The one-time test run (C8) is the honest check.
+
+**Decision:** **lever 5 is kept; it is the new best model** (16 s: 9.13 vs PPG 11.29, all 4 val people). Since the best epoch was again the last, a longer run (e.g. 32 epochs, about 1.2 h) is a cheap next step, before the much more expensive lever 3 (motion augmentation).

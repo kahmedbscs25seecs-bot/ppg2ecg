@@ -10,6 +10,8 @@ that already holds a run, is an error.
 persistent location, e.g. Google Drive on Colab); with --resume and no <ckpt>/last.pt,
 the mirror's files are copied back into <ckpt> first. --init-from overrides the
 config's init_from (fine-tuning start weights).
+Only one training may run in a --ckpt folder at a time (<ckpt>/train.lock): a second
+start, e.g. --resume while the first run is still going, is refused.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ import numpy as np
 import torch
 
 from ppg2ecg.config import ExperimentConfig
+from ppg2ecg.runlock import run_lock
 from ppg2ecg.trainer import CycleGANTrainer, _atomic_copy
 
 MIRRORED = ("best.pt", "last.pt", "log.csv")  # best first, as in the trainer
@@ -54,7 +57,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--init-from", type=Path, default=None,
                     help="checkpoint to initialise weights from (overrides the config)")
     args = ap.parse_args(argv)
+    with run_lock(args.ckpt):
+        _train(args)
 
+
+def _train(args: argparse.Namespace) -> None:
     cfg = ExperimentConfig.from_yaml(args.config)
     if args.init_from is not None:
         cfg = dataclasses.replace(cfg, init_from=str(args.init_from))
