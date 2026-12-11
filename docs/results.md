@@ -627,3 +627,27 @@ Verdict for `last.pt`: `{'4': False, '8': False, '16': True}`.
 - **Choosing the best epoch is worth roughly 1 bpm at 16 s and 2 bpm at 4 s** on these 4 people. That is about how much the chosen model's val numbers are flattered, and about what to expect the test numbers to come out worse than val (on top of any differences between the val and test people).
 - Lever 5b's `last.pt` (9.44) is about the same as lever 5's `best.pt` (9.13), which fits the earlier reading: training past about 15 epochs adds little.
 - **For the final test:** with `best.pt` at 8.50 and a selection effect of about 1 bpm, a 16 s test result around 9.5 vs the PPG's would still pass if the test people behave like the val people. With only 6 test people that is far from certain; the margin per person at 16 s was small for the WESAD val people (0.15 and 0.49 bpm).
+
+### Lever 3, stage A · E1 with motion augmentation (notebook 11)
+
+**Source:** `notebooks/11_l3_motion.ipynb`, Steps A1–A4, config `configs/l3_pretrain.yaml` (= `e1_run2b.yaml` with `augment_p: 0.5`). Hospital training sets; model selection on hospital val. Stopped early after epoch 18 (10 epochs without improvement); `ckpt/l3_pretrain/best.pt` = **epoch 8** (hospital val 22.02). Wall time 0.59 h. Results in `MyDrive/ppg2ecg/results/l3_pretrain/`.
+
+**Training log, val HR MAE (hospital, 4 s) by epoch:** 66.06, 30.47, 30.35, 24.73, 24.73, 25.47, 24.20, **22.02**, 24.60, 24.18, 28.13, 27.66, 24.24, 28.30, 28.98, 31.11, 24.38, 26.00. `cyc` 0.384 → 0.084; `d_f` mostly ≈ 0.001 with brief jumps (0.065 at epoch 7, 0.046 at epoch 18); failure rate ≈ 0.
+
+**Table 22 · Stage A vs E1 run 2b (no wrist data in either), HR MAE (bpm)**
+
+| HR stretch | Hospital: E1 run 2b | Hospital: **L3 pretrain** | Hospital: PPG | Wrist: E1 run 2b | Wrist: **L3 pretrain** | Wrist: PPG |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 s | 22.26 | **21.96** | 12.00 | 30.61 | **25.84** | 16.74 |
+| 8 s | 14.05 | **13.78** | 7.79 | 21.36 | **17.45** | 12.79 |
+| 16 s | 4.43 | **4.30** | 3.03 | 12.67 | **10.65** | 11.29 |
+
+Wrist verdict: `{'4': False, '8': False, '16': True}`; hospital: False everywhere.
+
+**Reading:**
+- **Motion augmentation alone closes much of the wrist gap.** Without seeing a single wrist window, the wrist error drops by 4.8 / 3.9 / 2.0 bpm (4 / 8 / 16 s), far more than run-to-run noise (about 1 bpm). It already beats the PPG at 16 s on the wrist, and it is about as good as **E2** (24.61 / 16.97 / 10.88), which needed wrist fine-tuning to get there.
+- **The clean hospital skill did not suffer:** hospital val is slightly better at every length (within noise). So the fake motion did not cost anything on clean data.
+- So a large part of the "domain gap" between hospital and wrist PPG is motion, and the fake motion in `augment.py` imitates enough of it to help.
+- As for E1 run 2b, the val score jumps a lot between epochs (22–31 after epoch 8), and `best.pt` is the lowest of 18. Its wrist numbers were not used to choose it (selection is on hospital val only), so the wrist gain is not flattered by that choice.
+
+**Decision:** stage A passes the check in Step B1 (run l3_pretrain, augment_p 0.5, hospital val 22.02 < 26). Go on to stage B: fine-tune from `ckpt/l3_pretrain/best.pt` with lever 5b's setup and compare with lever 5b (16 s: 8.50).
