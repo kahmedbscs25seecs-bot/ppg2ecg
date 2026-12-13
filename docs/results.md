@@ -651,3 +651,64 @@ Wrist verdict: `{'4': False, '8': False, '16': True}`; hospital: False everywher
 - As for E1 run 2b, the val score jumps a lot between epochs (22–31 after epoch 8), and `best.pt` is the lowest of 18. Its wrist numbers were not used to choose it (selection is on hospital val only), so the wrist gain is not flattered by that choice.
 
 **Decision:** stage A passes the check in Step B1 (run l3_pretrain, augment_p 0.5, hospital val 22.02 < 26). Go on to stage B: fine-tune from `ckpt/l3_pretrain/best.pt` with lever 5b's setup and compare with lever 5b (16 s: 8.50).
+
+### Lever 3, stage B · Fine-tune the motion-augmented E1 (notebook 11): rejected
+
+**Source:** `notebooks/11_l3_motion.ipynb`, Steps B1–B6, config `configs/l3_finetune.yaml` (= `l5b_long32.yaml`, started from `ckpt/l3_pretrain/best.pt`). 32 epochs, one training (the Step B2 output also shows a `--resume` started after epoch 32; it did nothing). `ckpt/l3_finetune/best.pt` = **epoch 28** (val 21.40). Wall time 1.20 h. Results in `MyDrive/ppg2ecg/results/l3_finetune/`.
+
+**Note on lever 5b's files:** in this session `results/l5b_long32/wrist_val/summary.json` was not found, although the folder exists and the 2026-12-11 evaluation reported writing it. Step B5 re-evaluated `ckpt/l5b_long32/best.pt` and got the same numbers to the second decimal (21.23 / 14.07 / 8.50), so the evaluation is reproducible and Table 18 stands.
+
+**Training log, val HR MAE (wrist, 4 s) by epoch:** 27.78, 24.94, 26.52, 23.83, 27.73, 24.81, 24.57, 24.54, 24.24, 24.86, 23.50, 25.23, 24.26, 24.78, 23.39, 23.23, 25.07, 23.36, 25.21, 23.99, 24.57, 25.21, 21.68, 22.45, 23.04, 21.95, 21.78, **21.40**, 21.63, 21.78, 21.78, 21.91. `paired_l1` flat at about 0.264; `cyc` 0.121 → 0.050; `d_f` → 0.0000; failure rate ≤ 0.06 %.
+
+**Table 23 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | L3 pretrain only (no wrist data) | **L3 fine-tuned** | L5b (best so far) | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 25.84 | 21.45 | **21.23** | 16.74 |
+| 8 s | 17.45 | 15.83 | **14.07** | 12.79 |
+| 16 s | 10.65 | 11.45 | **8.50** | 11.29 |
+
+L3 fine-tuned verdict: `{'4': False, '8': False, '16': False}` (16 s: 11.45 vs 11.29).
+
+**Table 24 · Per person, 16 s (bpm)**
+
+| Person | L5b | L3 fine-tuned | PPG |
+|---|---:|---:|---:|
+| dalia_S1 | **11.21** | 14.45 | 13.66 |
+| dalia_S12 | **12.03** | 17.15 | 18.69 |
+| wesad_S10 | **3.75** | 4.69 | 3.90 |
+| wesad_S14 | **3.63** | 5.04 | 4.12 |
+
+At 4 s the two are close for each person (L3 slightly better for the DaLiA people, worse for the WESAD people); at 8 and 16 s L3 is worse for every person.
+
+**Table 25 · By activity, 8 s (bpm)**
+
+| Activity | L5b | L3 fine-tuned | PPG |
+|---|---:|---:|---:|
+| cycling | **5.2** | 6.1 | 6.4 |
+| driving | 16.6 | 22.0 | 16.6 |
+| lunch | 19.6 | 21.7 | **18.0** |
+| sitting | **31.5** | 35.9 | 33.5 |
+| stairs | 17.1 | 17.9 | **16.0** |
+| table_soccer | 21.8 | 23.6 | **17.1** |
+| transient | 18.3 | 19.8 | **16.8** |
+| walking | 18.6 | 15.6 | **11.6** |
+| working | **17.0** | 19.4 | 18.5 |
+| wesad_amusement | 6.8 | 9.6 | **3.1** |
+| wesad_baseline | 5.6 | 6.5 | **3.6** |
+| wesad_meditation | 4.0 | 6.0 | **2.7** |
+| wesad_stress | **10.4** | 10.8 | 11.2 |
+
+![Lever 3 fine-tuned, WESAD val](figures/l3ft_overlay_wesad_val.png)
+![Lever 3 fine-tuned, DaLiA val](figures/l3ft_overlay_dalia_val.png)
+
+**Reading:**
+- **The head start from motion pretraining did not survive fine-tuning.** At 4 s the fine-tuned model ends up where lever 5b is (21.45 vs 21.23, a tie), and at 8 and 16 s it is clearly worse (by 1.8 and 3.0 bpm, for every person). It even fails the 16 s bar, and at 16 s it is worse than its own starting point before fine-tuning (10.65).
+- **Likely reading:** fine-tuning on real wrist data teaches the model about real wrist motion anyway, so the fake-motion pretraining adds little by the end. The one activity it was aimed at, walking, did improve (18.6 → 15.6), but most others got worse.
+- **4 s and 16 s disagree.** The training script picks `best.pt` by the 4 s val score, while the project's chosen length is 16 s. Here the 4 s score says "tie" and the 16 s score says "clearly worse". A 16 s error does not average out a model's random beat mistakes the way it averages out real noise: if a model regularly adds or drops beats over long stretches (the WESAD "worst" overlay shows a stretch with extra generated beats, i.e. too high a rate), that bias stays in the 16 s number. So a model can tie at 4 s and still lose at 16 s. This also means `best.pt` is chosen on a different length than the one we report: worth stating in the report as a limitation.
+- One run each, so part of the gap may be run-to-run noise, but a 3 bpm gap at 16 s with every person worse is more than the noise seen so far (about 1 bpm).
+
+**Decision:**
+- **Lever 3 is rejected.** Lever 5b (`ckpt/l5b_long32/best.pt`) stays the final model: wrist val 16 s 8.50 vs PPG 11.29.
+- Stage A's result (motion augmentation helps a lot *without* wrist data) is still worth reporting: it shows how much of the hospital-to-wrist gap is motion, and would matter where no wrist training data exists.
+- All planned levers are now done (1, 2, 2b, 3, 5, 5b; 4 is a no-GPU secondary analysis). **Next: the one-time final test (C8) with lever 5b at 16 s.**
