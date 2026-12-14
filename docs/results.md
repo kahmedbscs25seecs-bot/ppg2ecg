@@ -790,3 +790,81 @@ E5 verdict `{'4': False, '8': False, '16': True}`. Per person at 16 s E5 is slig
 - Not tried: an ensemble that includes E5. The ensemble's members were fixed in advance; adding members after seeing results would be picking on the same 4 people again.
 
 **Decision:** **the ensemble (lever 5b + lever 5 + lever 2, median HR) is the final model.** On wrist validation: 16 s 8.41 vs PPG 11.29, all 4 people below the PPG at 16 s; still behind the PPG at 4 s (20.51 vs 16.74) and 8 s (13.78 vs 12.79). The window length was chosen by lever 1: **16 s**. Next: the one-time final test (C8) with this ensemble.
+
+---
+
+## FINAL TEST · Wrist test people, run once (2026-12-14)
+
+**Source:** `notebooks/13_final_test.ipynb`, run **once**. Model: the ensemble of `ckpt/l5b_long32/best.pt` (epoch 15), `ckpt/l5_long/best.pt` (epoch 16) and `ckpt/l2_paired/best.pt` (epoch 8); generated-ECG HR per stretch = median of the three. All choices (model, members, window length 16 s) were made on validation before this run. Step 2's checks passed: expected checkpoints, no test set used by any member, no earlier test results. Test people: DaLiA S2, S4, S15 and WESAD S2, S4, S17 (10,925 windows of 4 s), never used for training or any choice. Low-motion threshold from `dalia_train` only. Results in `MyDrive/ppg2ecg/results/FINAL_wrist_test/` (with `RUN_ONCE.txt`).
+
+### Table 30 · The hard bar: HR MAE (bpm), ALL test windows
+
+| HR stretch | Generated ECG | Wrist PPG | Stretches | Verdict |
+|---:|---:|---:|---:|---|
+| 4 s | 24.36 | **19.49** | 10,925 | FAIL |
+| 8 s | 15.23 | **13.83** | 5,460 | FAIL |
+| **16 s (chosen)** | **8.41** | 11.48 | 2,728 | **PASS** |
+
+**At the window length chosen in advance (16 s), heart rate from the generated ECG beats heart rate from the wrist PPG on unseen people: 8.41 vs 11.48 bpm (27 % lower).** Failure rates: generated ECG 0.08 % / 0 / 0, PPG 1.67 % / 0.02 % / 0 (4 / 8 / 16 s).
+
+![Final test: HR error by window length](figures/final_test_hr_bars.png)
+
+### Table 31 · Per person, HR MAE (bpm)
+
+| Person | 4 s gen | 4 s PPG | 8 s gen | 8 s PPG | **16 s gen** | **16 s PPG** | 16 s: gen better by |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dalia_S15 | 23.85 | 19.85 | 14.79 | 13.51 | **7.68** | 10.94 | 3.26 |
+| dalia_S2 | 20.86 | 15.09 | 12.79 | 9.44 | **6.68** | 6.83 | 0.15 |
+| dalia_S4 | 21.91 | 17.82 | 13.79 | 11.01 | 8.67 | **8.16** | −0.51 |
+| wesad_S17 | 27.35 | 21.88 | 18.68 | 17.17 | **11.26** | 14.73 | 3.47 |
+| wesad_S2 | 26.49 | 19.27 | 16.29 | 12.31 | **8.63** | 9.04 | 0.41 |
+| wesad_S4 | 28.15 | 25.01 | **16.78** | 22.22 | **8.35** | 22.11 | 13.76 |
+
+### Table 32 · By activity, HR MAE (bpm)
+
+| Activity | 8 s gen | 8 s PPG | 16 s gen | 16 s PPG |
+|---|---:|---:|---:|---:|
+| cycling | **13.6** | 13.9 | **10.0** | 10.7 |
+| driving | 15.9 | **11.9** | 7.8 | **7.4** |
+| lunch | 10.8 | **8.7** | **4.6** | 5.0 |
+| sitting | **23.7** | 24.9 | **13.2** | 27.2 |
+| stairs | **15.4** | 17.3 | **15.9** | 16.4 |
+| table_soccer | 17.8 | **10.6** | 10.4 | **6.6** |
+| transient | 13.9 | **10.4** | 7.7 | **7.3** |
+| walking | 9.2 | **7.4** | **5.5** | 5.7 |
+| working | 11.6 | **8.5** | **5.9** | 6.4 |
+| wesad_amusement | 17.3 | **14.7** | **8.6** | 12.8 |
+| wesad_baseline | **13.8** | 18.2 | **5.9** | 16.2 |
+| wesad_meditation | **17.8** | 18.7 | **8.2** | 15.9 |
+| wesad_stress | 15.8 | **12.4** | 10.7 | **10.5** |
+
+Age group: all test people are 18–40 (16 s: 8.41 vs 11.48), so no age breakdown is possible.
+
+**Low motion only (secondary, never replaces the verdict):** 4 s 20.96 vs 16.57, 8 s 11.62 vs 11.69, 16 s **5.65** vs 11.60, but it covers only 18.4 / 14.8 / **10.6 %** of stretches.
+
+### Table 33 · Waveform scores (lever 5b's waveforms; lower is better)
+
+| Group | RMSE | PRD (%) | Fréchet | Windows |
+|---|---:|---:|---:|---:|
+| **Test, all** | 0.374 | 108.2 | 0.715 | 10,925 |
+| Test, DaLiA | 0.393 | 140.6 | 0.707 | 6,322 |
+| Test, WESAD | 0.347 | 63.7 | 0.725 | 4,603 |
+| *Validation, all* | *0.377* | *99.1* | *0.693* | *7,039* |
+
+Per test person: RMSE 0.317–0.476, PRD 60–219 % (dalia_S15 highest: 0.476, 218.9 %), Fréchet 0.66–0.79.
+
+![Final test, WESAD](figures/final_test_overlay_wesad.png)
+![Final test, DaLiA](figures/final_test_overlay_dalia.png)
+![Final test, spectrogram of the median window](figures/final_test_spectrogram.png)
+
+### Reading
+
+- **The hard bar is met on the test people at the chosen length.** 16 s: 8.41 vs 11.48 bpm. The test result equals the validation result (8.41), so the ~1 bpm "picking luck" seen on validation did not show up as a drop here; the margin over the PPG is even slightly larger (3.07 vs 2.88 bpm), because the PPG did worse on these people.
+- **It is a pass for most people, not all, and one person weighs a lot.** At 16 s the generated ECG is better for 5 of 6 people, but for two of them only barely (dalia_S2 by 0.15, wesad_S2 by 0.41), and dalia_S4 is 0.51 worse. wesad_S4 contributes the biggest gap (8.35 vs 22.11): the PPG fails badly for this person and the generated ECG doesn't. Per-person gains: median 1.8 bpm. With 6 people, "5 of 6 better" is suggestive but not statistically conclusive (sign test p ≈ 0.11).
+- **4 s and 8 s still fail**, as on validation: short stretches have too few beats for the median to outvote the generated ECG's occasional extra or missed beat.
+- **Where it wins:** sitting (13.2 vs 27.2) and calm WESAD (baseline 5.9 vs 16.2, meditation 8.2 vs 15.9) at 16 s. On these test people the PPG struggles even at rest (unlike the calm validation people, where the PPG was excellent), and the generated ECG's beats stay steadier. **Where it loses:** table soccer (10.4 vs 6.6) and, by small margins, driving, transient and stress. Heavy arm movement remains the weak spot.
+- **Waveform shape is the weak part.** RMSE is about 0.37 on a −1…1 scale and PRD is around 100 %: the point-by-point error is about as large as the real ECG itself. The main reasons are visible in the overlays: constant time shift, a level offset (dalia_S15's generated trace sits well below the real one, hence its 219 % PRD), and extra jagged detail. When the trace is good (WESAD "best"), the shape is close to the real ECG, QRS and T waves included. Test and validation waveform scores are about the same, so the shape quality generalises; it is just modest.
+- **Spectrogram:** the real ECG has almost no power above ~45 Hz (the band filter from data preparation), while the generated ECG still has power at 45–64 Hz. This is the jagged high-frequency detail in the overlays. A low-pass filter on the output would likely remove it; that is **future work**: changing anything now would mean the test had been used to tune the model.
+- **What the result supports:** a realistic ECG-style waveform from wrist PPG whose **16 s heart rate is more accurate than the PPG's own** on unseen people, mostly because it is more robust where the wrist PPG fails. **What it does not support:** beat-level (4–8 s) heart rate, waveform-detail use, or any diagnosis (out of scope; the data is mostly normal rhythm).
+
+**This is the final result. The test is not to be run again.**
