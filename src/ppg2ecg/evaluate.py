@@ -196,15 +196,38 @@ def _hr_rows(key: dict, hr: dict[str, np.ndarray], ref: np.ndarray, groups: np.n
     return [{**key, "method": m, **hr_mae(hr[m][mask], ref[mask], groups[mask])} for m in METHODS]
 
 
-def evaluate(ws: WindowSet, gen_ecg: np.ndarray, low_motion_threshold: float | None) -> Results:
+def ensemble_hr(hrs: list[np.ndarray]) -> np.ndarray:
+    """Per-segment median of several HR series, ignoring failed (NaN) estimates.
+
+    A segment fails (NaN) only when every member failed on it.
+    """
+    stack = np.vstack([np.asarray(h, dtype=float) for h in hrs])
+    out = np.full(stack.shape[1], np.nan)
+    ok = ~np.all(np.isnan(stack), axis=0)
+    out[ok] = np.nanmedian(stack[:, ok], axis=0)
+    return out
+
+
+def evaluate(ws: WindowSet, gen_ecg: np.ndarray, low_motion_threshold: float | None,
+             extra_gen_ecgs: list[np.ndarray] | None = None) -> Results:
+    """Evaluate one generator's ECG, or an ensemble when `extra_gen_ecgs` is given.
+
+    Ensemble: the generated-ECG HR of each segment is the median of the members' HRs
+    (`ensemble_hr`); waveform metrics and plots stay those of `gen_ecg` (the first member).
+    """
     gen_ecg = np.asarray(gen_ecg)
-    if gen_ecg.shape != ws.ecg.shape:
-        raise ValueError(f"gen_ecg shape {gen_ecg.shape} != ecg shape {ws.ecg.shape}")
+    members = [gen_ecg] + [np.asarray(g) for g in (extra_gen_ecgs or [])]
+    for g in members:
+        if g.shape != ws.ecg.shape:
+            raise ValueError(f"gen_ecg shape {g.shape} != ecg shape {ws.ecg.shape}")
     hr_rows, subj_rows, act_rows, age_rows, low_rows = [], [], [], [], []
     verdict: dict[int, bool] = {}
     notes = []
     if low_motion_threshold is None:
         notes.append("no motion threshold given: low-motion table is empty")
+    if len(members) > 1:
+        notes.append(f"ensemble of {len(members)} generators: gen_ecg HR = median of member HRs per "
+                     f"segment; waveform metrics are the first member's")
 
     for s in WINDOW_SECONDS:
         # one segment index per length: all three signals are sliced from it
@@ -212,7 +235,7 @@ def evaluate(ws: WindowSet, gen_ecg: np.ndarray, low_motion_threshold: float | N
         first = np.array([i[0] for i in idx], dtype=int)
         subject = ws.subject[first]
         hr = {
-            "gen_ecg": hr_series(_stitch(gen_ecg, idx), "ecg", FS),
+            "gen_ecg": ensemble_hr([hr_series(_stitch(g, idx), "ecg", FS) for g in members]),
             "ppg": hr_series(_stitch(ws.ppg, idx), "ppg", FS),
         }
         ref = hr_series(_stitch(ws.ecg, idx), "ecg", FS)

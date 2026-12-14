@@ -1,0 +1,26 @@
+# E5: lever 5b without the frequency discriminator. Only change from l5b_long32.yaml:
+# use_freq_disc true -> false (no frequency-domain detectives; loss.beta then has no effect).
+# Why: in every run so far the frequency detectives' loss d_f collapsed to about 0.0001, i.e. they
+# catch every fake, so their feedback to the generator is saturated. Also the design doc's E5
+# ("does the frequency discriminator matter?"). No early stopping, 32 epochs.
+# Start weights: --init-from .../ckpt/e1_run2b/best.pt (same start as lever 5b).
+# Model selection (best.pt) uses wrist VALIDATION people.
+name: e5_nofreq
+train_sets: [dalia_train, wesad_train]
+val_sets: [dalia_val, wesad_val]
+paired: true
+init_from: null
+epochs: 32
+decay_start_epoch: 16
+batch_size: 128
+lr: 1.0e-4
+width_mult: 0.5  # must equal E1's
+loss: {alpha: 3.0, beta: 1.0, lam: 30.0, paired: 10.0}
+use_freq_disc: false
+augment_p: 0.0
+max_hours: 6.0
+amp: true
+max_subjects_per_set: null
+num_workers: 2
+seed: 42
+patience: null

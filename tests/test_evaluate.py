@@ -5,6 +5,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 from conftest import make_paired_signal
@@ -12,6 +13,7 @@ from conftest import make_paired_signal
 from ppg2ecg import plots
 from ppg2ecg.config import FS, WIN, ExperimentConfig
 from ppg2ecg.evaluate import (
+    ensemble_hr,
     choose_motion_threshold,
     evaluate,
     predict,
@@ -301,3 +303,52 @@ def test_script_checkpoint_without_generator_raises(script_env, tmp_path):
     with pytest.raises(KeyError, match="G_E"):
         run(ckpt_path=bad)
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------- ensemble
+def test_ensemble_hr_is_median_ignoring_failures():
+    a = np.array([60.0, 70.0, np.nan, np.nan])
+    b = np.array([62.0, 90.0, 80.0, np.nan])
+    c = np.array([64.0, 71.0, 84.0, np.nan])
+    out = ensemble_hr([a, b, c])
+    assert out[0] == pytest.approx(62.0)
+    assert out[1] == pytest.approx(71.0)  # the 90 outlier is outvoted
+    assert out[2] == pytest.approx(82.0)  # median of the two that worked
+    assert np.isnan(out[3])               # fails only when every member failed
+
+
+def test_ensemble_of_identical_members_equals_single():
+    ws = _wrist_ws()
+    single = evaluate(ws, ws.ecg.copy(), None)
+    ens = evaluate(ws, ws.ecg.copy(), None, extra_gen_ecgs=[ws.ecg.copy(), ws.ecg.copy()])
+    pd.testing.assert_frame_equal(single.hr, ens.hr)
+    assert any("ensemble of 3" in n for n in ens.notes)
+
+
+def test_ensemble_outvotes_one_bad_member():
+    ws = _wrist_ws()
+    flat = np.zeros_like(ws.ecg)  # a member that never finds a beat
+    good = evaluate(ws, ws.ecg.copy(), None).hr
+    ens = evaluate(ws, ws.ecg.copy(), None, extra_gen_ecgs=[ws.ecg.copy(), flat]).hr
+    pd.testing.assert_frame_equal(good, ens)
+
+
+def test_ensemble_rejects_wrong_shape():
+    ws = _wrist_ws()
+    with pytest.raises(ValueError, match="shape"):
+        evaluate(ws, ws.ecg.copy(), None, extra_gen_ecgs=[ws.ecg[:, :100]])
+
+
+def test_evaluate_script_ensemble_of_two_checkpoints(script_env, tmp_path, monkeypatch):
+    run, out, ckpt, cfg = script_env
+    torch.manual_seed(1)
+    tr = CycleGANTrainer.from_config(cfg)
+    ckpt2 = tmp_path / "other.pt"
+    torch.save({**{n: m.state_dict() for n, m in tr._nets().items()}, "config": cfg.to_dict()}, ckpt2)
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate.py", str(ckpt), str(ckpt2), "--sets", "dalia_test",
+        "--windows", str(tmp_path / "w"), "--out", str(out), "--device", "cpu"])
+    evaluate_script.main()
+    summary = json.loads((out / "summary.json").read_text())
+    assert set(summary["verdict"]) == {"4", "8", "16"}
+    assert any("ensemble of 2" in n for n in summary["notes"])

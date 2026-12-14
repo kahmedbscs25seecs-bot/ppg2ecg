@@ -1,7 +1,10 @@
 """Evaluate a PPG->ECG checkpoint on test window sets: tables, summary.json and plots.
 
-Usage: python scripts/evaluate.py <ckpt> --sets dalia_test,wesad_test --windows data/windows
+Usage: python scripts/evaluate.py <ckpt> [<ckpt> ...] --sets dalia_test,wesad_test --windows data/windows
            --out outputs/<exp>/<split> [--motion-from dalia_train] [--device cpu]
+
+Several checkpoints = an ensemble: the generated-ECG HR of each segment is the median of
+the members' HRs; waveform metrics and plots are those of the first checkpoint.
 
 The hard bar is `verdict` in summary.json: generated-ECG HR MAE < wrist-PPG HR MAE over
 ALL windows, per window length. Low-motion numbers are secondary (see coverage_pct).
@@ -74,7 +77,7 @@ def build_generator(ckpt: Path, device: str):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("ckpt", type=Path)
+    ap.add_argument("ckpt", type=Path, nargs="+", help="one checkpoint, or several for an ensemble")
     ap.add_argument("--sets", required=True, help="comma-separated, e.g. dalia_test,wesad_test")
     ap.add_argument("--windows", type=Path, required=True, help="directory of {dataset}_{split}.npz")
     ap.add_argument("--out", type=Path, required=True)
@@ -90,7 +93,7 @@ def main() -> None:
     if not_train:
         raise ValueError(f"--motion-from must name training sets (*_train), got {not_train}")
     require_sets(sets + motion_sets, args.windows)
-    G_E = build_generator(args.ckpt, args.device)
+    generators = [build_generator(c, args.device) for c in args.ckpt]
 
     ws = load_sets(sets, args.windows)
 
@@ -102,8 +105,11 @@ def main() -> None:
     else:
         print("no --motion-from: low-motion table skipped", flush=True)
 
-    gen = predict(G_E, ws, args.batch_size, args.device)
-    res = evaluate(ws, gen, threshold)
+    gens = [predict(G, ws, args.batch_size, args.device) for G in generators]
+    gen = gens[0]
+    if len(gens) > 1:
+        print(f"ensemble of {len(gens)}: " + ", ".join(str(c) for c in args.ckpt), flush=True)
+    res = evaluate(ws, gen, threshold, extra_gen_ecgs=gens[1:])
     res.quality_filter = quality_filter(args.windows, sets)
     res.to_dir(args.out)
 
