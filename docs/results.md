@@ -761,3 +761,32 @@ Verdict `{'4': False, '8': False, '16': True}`. Clear-win check: **passed** (16 
 - **Cost:** three generators instead of one at prediction time; negligible here.
 
 **Decision:** by the rule set in advance, **the ensemble replaces lever 5b as the candidate final model**, with the caveat that its gain at 16 s (the reported length) is small; the clearer gains are at 4 and 8 s. Still to compare: E5 (notebook 12, Part 2). For future comparisons, a clear win should also need a minimum margin (for example 0.5 bpm at 16 s).
+
+### E5 · Lever 5b without the frequency discriminator (notebook 12, Part 2)
+
+**Source:** `notebooks/12_ensemble_e5.ipynb`, Steps F1–F6, config `configs/e5_nofreq.yaml` (= `l5b_long32.yaml` with `use_freq_disc: false`), started from `ckpt/e1_run2b/best.pt`. 32 epochs; `ckpt/e5_nofreq/best.pt` = **epoch 12** (val 21.80). **Wall time 0.54 h** (lever 5b: 1.20 h). Results in `MyDrive/ppg2ecg/results/e5_nofreq/`.
+
+**Rule for E5, set after the ensemble result but before E5's:** E5 becomes the final model only if it beats the **ensemble** by at least **0.5 bpm at 16 s**, and is also lower at 8 s and at 16 s for at least 3 of 4 people.
+
+**Training log, val HR MAE (wrist, 4 s) by epoch:** 27.72, 24.84, 24.89, 25.63, 27.75, 23.92, 24.58, 22.85, 22.86, 22.79, 22.11, **21.80**, 25.27, 23.45, 22.75, 22.47, 23.65, 24.14, 22.75, 22.67, 22.99, 22.49, 22.55, 22.20, 22.30, 22.91, 22.35, 22.83, 22.85, 22.94, 23.06, 23.08. `paired_l1` ≈ 0.26 throughout; `cyc` 0.115 → 0.054; `d_f` = 0 (no frequency detectives).
+
+**Table 29 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | Lever 5b | **E5** | Ensemble | PPG |
+|---:|---:|---:|---:|---:|
+| 4 s | 21.23 | 21.89 | **20.51** | 16.74 |
+| 8 s | 14.07 | 14.27 | **13.78** | 12.79 |
+| 16 s | 8.50 | **8.28** | 8.41 | 11.29 |
+
+E5 verdict `{'4': False, '8': False, '16': True}`. Per person at 16 s E5 is slightly lower than lever 5b for all four (S1 11.12, S12 11.53, S10 3.62, S14 3.58) and the closest of the three to the ensemble; at 4 and 8 s it is mixed. 8 s by activity: lower than lever 5b on walking (17.2) and stress (8.5), higher on driving (19.3), table soccer (24.2) and amusement (8.3).
+
+![E5, WESAD val](figures/e5_overlay_wesad_val.png)
+![E5, DaLiA val](figures/e5_overlay_dalia_val.png)
+
+**Reading:**
+- **The frequency discriminator does not matter for HR accuracy here.** Without it the model is within noise of lever 5b at every length (16 s −0.22, 8 s +0.20, 4 s +0.66 bpm). Its feedback was saturated in every run (`d_f` ≈ 0.0001), and removing it changed nothing measurable. Overlays look the same as lever 5b's.
+- **But it costs half the training time:** 0.54 h vs 1.20 h for the same 32 epochs. For the report (design doc E5): the frequency discriminator can be dropped with no loss in HR accuracy and a 2× speed-up.
+- **E5 vs the ensemble (the rule above):** 16 s 8.28 vs 8.41, a gap of 0.13 bpm, below the 0.5 bpm margin; and worse at 8 s (14.27 vs 13.78). **Not a win.**
+- Not tried: an ensemble that includes E5. The ensemble's members were fixed in advance; adding members after seeing results would be picking on the same 4 people again.
+
+**Decision:** **the ensemble (lever 5b + lever 5 + lever 2, median HR) is the final model.** On wrist validation: 16 s 8.41 vs PPG 11.29, all 4 people below the PPG at 16 s; still behind the PPG at 4 s (20.51 vs 16.74) and 8 s (13.78 vs 12.79). The window length was chosen by lever 1: **16 s**. Next: the one-time final test (C8) with this ensemble.
