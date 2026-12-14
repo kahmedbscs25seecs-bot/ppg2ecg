@@ -712,3 +712,52 @@ At 4 s the two are close for each person (L3 slightly better for the DaLiA peopl
 - **Lever 3 is rejected.** Lever 5b (`ckpt/l5b_long32/best.pt`) stays the final model: wrist val 16 s 8.50 vs PPG 11.29.
 - Stage A's result (motion augmentation helps a lot *without* wrist data) is still worth reporting: it shows how much of the hospital-to-wrist gap is motion, and would matter where no wrist training data exists.
 - All planned levers are now done (1, 2, 2b, 3, 5, 5b; 4 is a no-GPU secondary analysis). **Next: the one-time final test (C8) with lever 5b at 16 s.**
+
+### Ensemble · Median HR of lever 5b + lever 5 + lever 2 (notebook 12, Part 1)
+
+**Source:** `notebooks/12_ensemble_e5.ipynb`, Steps E1–E2. `scripts/evaluate.py` with three checkpoints: `ckpt/l5b_long32/best.pt` (epoch 15), `ckpt/l5_long/best.pt` (epoch 16), `ckpt/l2_paired/best.pt` (epoch 8), all checked in Step E1. Each generator makes its own ECG from the same PPG; the generated-ECG HR of each stretch is the **median of the three HRs** (a member that fails on a stretch is skipped; the stretch fails only if all three fail). Waveform metrics and overlay pictures are lever 5b's. No training. Results in `MyDrive/ppg2ecg/results/ens_l5b_l5_l2/`. The members and the "clear win" rule (lower at 16 s and 8 s, and at 16 s for at least 3 of 4 people) were fixed before this result.
+
+**Table 26 · Wrist val, HR MAE (bpm)**
+
+| HR stretch | Lever 5b | **Ensemble** | PPG |
+|---:|---:|---:|---:|
+| 4 s | 21.23 | **20.51** | 16.74 |
+| 8 s | 14.07 | **13.78** | 12.79 |
+| 16 s | 8.50 | **8.41** | 11.29 |
+
+Verdict `{'4': False, '8': False, '16': True}`. Clear-win check: **passed** (16 s and 8 s lower; 16 s lower for 3 of 4 people).
+
+**Table 27 · Per person (bpm)**
+
+| Person | 4 s L5b | 4 s Ens. | 8 s L5b | 8 s Ens. | 16 s L5b | 16 s Ens. | 16 s PPG |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dalia_S1 | 26.35 | **25.66** | 18.49 | **18.27** | 11.21 | **11.04** | 13.66 |
+| dalia_S12 | **27.69** | 27.94 | **18.85** | 19.43 | **12.03** | 12.15 | 18.69 |
+| wesad_S10 | 11.69 | **10.44** | 6.87 | **5.76** | 3.75 | **3.59** | 3.90 |
+| wesad_S14 | 12.96 | **11.30** | 7.02 | **6.22** | 3.63 | **3.47** | 4.12 |
+
+**Table 28 · By activity, 8 s (bpm)**
+
+| Activity | Lever 5b | Ensemble | PPG |
+|---|---:|---:|---:|
+| cycling | 5.2 | **4.9** | 6.4 |
+| driving | **16.6** | 19.2 | **16.6** |
+| lunch | 19.6 | 20.2 | **18.0** |
+| sitting | **31.5** | 32.3 | 33.5 |
+| stairs | 17.1 | 17.8 | **16.0** |
+| table_soccer | 21.8 | 23.9 | **17.1** |
+| transient | 18.3 | 17.8 | **16.8** |
+| walking | 18.6 | 17.7 | **11.6** |
+| working | 17.0 | **15.4** | 18.5 |
+| wesad_amusement | 6.8 | 3.8 | **3.1** |
+| wesad_baseline | 5.6 | 5.3 | **3.6** |
+| wesad_meditation | 4.0 | 3.0 | **2.7** |
+| wesad_stress | 10.4 | **8.9** | 11.2 |
+
+**Reading:**
+- **Better at every length, by different amounts:** 4 s −0.72, 8 s −0.29, 16 s −0.09 bpm. The 16 s gain is tiny, well within run-to-run noise; the rule calls it a "clear win" only because it set no minimum margin, which in hindsight it should have.
+- **Where it helps:** mostly the calm WESAD people (8 s: S10 6.87 → 5.76, S14 7.02 → 6.22; amusement 6.8 → 3.8, meditation 4.0 → 3.0, now close to the PPG's 3.1 and 2.7). There the three models' beats are mostly right, and the median removes the occasional extra or missed beat of one model. DaLiA with heavy arm movement (driving, table soccer) is slightly worse: when all three models struggle, they don't fail in different enough ways for the median to fix it.
+- **No added picking luck from the ensemble itself:** the members and the rule were fixed beforehand and it was run once. (Lever 5b's own picking luck, about 1 bpm at 16 s, is still inside it.)
+- **Cost:** three generators instead of one at prediction time; negligible here.
+
+**Decision:** by the rule set in advance, **the ensemble replaces lever 5b as the candidate final model**, with the caveat that its gain at 16 s (the reported length) is small; the clearer gains are at 4 and 8 s. Still to compare: E5 (notebook 12, Part 2). For future comparisons, a clear win should also need a minimum margin (for example 0.5 bpm at 16 s).
